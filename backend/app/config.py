@@ -44,6 +44,18 @@ MUSICBRAINZ_USER_AGENT = os.environ.get(
     "MUSICBRAINZ_USER_AGENT", f"lidseeker/1.0 ( {MUSICBRAINZ_CONTACT} )"
 )
 
+# --- "Because you have X" recommendations ---
+# Similar artists come from ListenBrainz's public labs API (no key; MBID-based so
+# they map straight onto Lidarr artist ids). Results are cached 7 days per seed.
+# Set RECOMMENDATIONS_ENABLED=false to make no calls to ListenBrainz/Last.fm.
+RECOMMENDATIONS_ENABLED = _bool("RECOMMENDATIONS_ENABLED", True)
+LISTENBRAINZ_SIMILAR_ALGORITHM = os.environ.get(
+    "LISTENBRAINZ_SIMILAR_ALGORITHM",
+    "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30",
+)
+# Optional fallback when ListenBrainz errors or knows nothing about an artist.
+LASTFM_API_KEY = os.environ.get("LASTFM_API_KEY", "")
+
 # --- Auth: bootstraps the first admin ---
 # On first start these seed the initial admin account; add more users in-app
 # (Settings -> Users). Existing single-user deployments just become the admin.

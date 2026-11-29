@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS request_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_request_events_request ON request_events(request_id);
+
+-- Similar-artist lookups (ListenBrainz / Last.fm) per seed artist MBID, kept a
+-- week so recommendation rebuilds don't re-ask the upstream service.
+CREATE TABLE IF NOT EXISTS similar_cache (
+    mbid         TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL
+);
 """
 
 # Short, groupable failure reason recorded when the give-up counter fires.
@@ -639,6 +647,30 @@ def batch_progress(batch_ids: list[int] | None = None) -> dict[int, dict]:
 # --------------------------------------------------------------------------
 # Users
 # --------------------------------------------------------------------------
+def get_similar_cache(mbid: str) -> tuple[list, str] | None:
+    """(payload, fetched_at ISO) for a cached similar-artists lookup, or None."""
+    with _conn() as c:
+        row = c.execute(
+            "SELECT payload_json, fetched_at FROM similar_cache WHERE mbid=?", (mbid,)
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["payload_json"]), row["fetched_at"]
+    except ValueError:
+        return None
+
+
+def put_similar_cache(mbid: str, payload: list, fetched_at: str | None = None) -> None:
+    with _conn() as c:
+        c.execute(
+            "INSERT INTO similar_cache (mbid, payload_json, fetched_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(mbid) DO UPDATE SET payload_json=excluded.payload_json, "
+            "fetched_at=excluded.fetched_at",
+            (mbid, json.dumps(payload), fetched_at or _now()),
+        )
+
+
 def get_user(username: str) -> dict | None:
     with _conn() as c:
         row = c.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()

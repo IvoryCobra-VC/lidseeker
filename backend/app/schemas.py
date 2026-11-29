@@ -30,6 +30,19 @@ class SearchResult(BaseModel):
     artistForeignId: Optional[str] = None
 
 
+class Recommendation(BaseModel):
+    artist: SearchResult            # type 'artist', foreignId = MBID
+    because: list[str] = []         # up to 3 library artists that led here
+    score: float = 0.0
+
+
+class Recommendations(BaseModel):
+    enabled: bool = True            # false when RECOMMENDATIONS_ENABLED=false
+    building: bool = False          # first build still running — show a spinner
+    items: list[Recommendation] = []
+    updatedAt: Optional[str] = None
+
+
 class RequestIn(BaseModel):
     type: Literal["artist", "album", "track"]
     foreignId: str
