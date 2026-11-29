@@ -122,6 +122,25 @@ STATS = {
                    {"artist": "Orla Finch", "n": 4}, {"artist": "Kid Ozone", "n": 3}],
     "byUser": None,
 }
+def _import_album(title, artist, year, n, songs, in_lib=False, requested=False):
+    return {**album(title, artist, year, in_lib=in_lib, requested=requested),
+            "tracksMatched": n, "trackTitles": songs}
+
+IMPORT_JOB = {"jobId": "demo-import", "state": "done", "progress": {"done": 18, "total": 18},
+              "error": None, "result": {
+    "title": "Late Night Drive", "source": "spotify", "sourceUrl": None, "totalTracks": 18,
+    "notice": None,
+    "albums": [
+        _import_album("Night Bus Hymns", "Lumen Drive", 2023, 5,
+                      ["Last Stop", "Sodium Glow", "Ring Road", "Ticket Home", "Upper Deck"], in_lib=True),
+        _import_album("Neon Liturgy", "Coral Static", 2026, 4, ["Halo Exit", "Static Psalm", "Glass Choir", "Amen FM"]),
+        _import_album("Midnight Mile", "Orla Finch", 1991, 3, ["Mile Marker", "Tail Lights", "Slip Road"]),
+        _import_album("Rooftop Theory", "Kid Ozone", 2025, 2, ["Aerial", "Fire Escape"], requested=True),
+        _import_album("Blue Hour Club", "Saint Marlowe", 2025, 2, ["Doors at Nine", "Velvet Rope"]),
+        _import_album("Harbour Lights", "Ada Monroe", 1996, 1, ["Lighthouse Keeper"]),
+    ],
+    "unmatched": ["Unknown Artist - Untitled Demo"],
+}}
 
 # ---------------------------------------------------------------- generated covers
 PALETTES = [("#ff6b6b", "#ffd93d", "#2b2d42"), ("#7bdff2", "#2a3b8f", "#f2f7ff"), ("#f72585", "#7209b7", "#4cc9f0"),
@@ -243,6 +262,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(EVENTS)
         if p == "/stats":
             return self.send_json(STATS)
+        if p == "/import/sources":
+            return self.send_json({"spotify": True, "listenbrainz": True, "text": True,
+                                   "csv": True, "maxTracks": 500})
+        if p == "/import/preview":
+            return self.send_json({"jobId": "demo-import", "state": "running",
+                                   "progress": {"done": 0, "total": 18}})
+        if p == "/import/confirm":
+            return self.send_json({"batchId": 1, "queued": 4, "skipped": 0})
+        if p.startswith("/import/"):
+            return self.send_json(IMPORT_JOB)
         if p == "/services":
             return self.send_json([])
         if p == "/settings":

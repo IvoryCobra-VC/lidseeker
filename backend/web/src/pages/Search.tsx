@@ -104,7 +104,16 @@ export function Search() {
       ) : error ? (
         <EmptyState icon="☁️" title="Search failed" message={error} />
       ) : !searched ? (
-        <EmptyState icon="🔎" title="Search for music" message={`Find ${TAB_LABEL[tab].toLowerCase()} to request.`} />
+        <EmptyState
+          icon="🔎"
+          title="Search for music"
+          message={`Find ${TAB_LABEL[tab].toLowerCase()} to request.`}
+          action={
+            <button className="btn ghost" onClick={() => nav("/import")}>
+              Import a playlist…
+            </button>
+          }
+        />
       ) : results.length === 0 ? (
         <EmptyState icon="🤷" title="No results" message="Try a different search." />
       ) : (

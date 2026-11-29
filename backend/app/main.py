@@ -25,6 +25,8 @@ from .schemas import (
     Track, User, UserCreate,
 )
 from .schemas import RequestAllIn, RequestAllOut, RequestAllPreview
+from . import playlists
+from .schemas import ImportConfirmIn, ImportConfirmOut, ImportJob, ImportPreviewIn, ImportSources
 
 # Uvicorn only configures its own loggers; without this the app's log.info
 # calls (give-up counter, slskd cleanup, …) are dropped at root level WARNING.
@@ -688,6 +690,66 @@ async def request_all(
     already in the library or already requested."""
     out, _rows = await _request_all(foreign_id, body, user)
     return out
+
+
+# --------------------------------------------------------------------------
+# Playlist import (Spotify / ListenBrainz links, pasted lines, CSV)
+# --------------------------------------------------------------------------
+@app.get("/api/import/sources", response_model=ImportSources)
+async def import_sources(_user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
+    return {"spotify": playlists.spotify_enabled(), "maxTracks": playlists.MAX_TRACKS}
+
+
+@app.post("/api/import/preview", response_model=ImportJob)
+async def import_preview(
+    body: ImportPreviewIn, user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """Start resolving a playlist into albums; poll GET /api/import/{jobId}."""
+    text = (body.text or body.url or "").strip()
+    if not text:
+        raise HTTPException(400, "Paste a playlist link or some \"Artist - Track\" lines.")
+    if len(text) > playlists.MAX_TEXT_CHARS:
+        raise HTTPException(413, "That's too much text — split it into smaller imports.")
+    try:
+        job = playlists.start_job(user.id, text)
+    except playlists.TooManyJobs:
+        raise HTTPException(429, "An import is already running — wait for it to finish.") from None
+    return job.view()
+
+
+@app.get("/api/import/{job_id}", response_model=ImportJob)
+async def import_job(job_id: str, user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
+    job = playlists.get_job(job_id, user.id)
+    if not job:
+        raise HTTPException(404, "Import not found (it may have expired).")
+    return job.view()
+
+
+@app.post("/api/import/confirm", response_model=ImportConfirmOut)
+async def import_confirm(
+    body: ImportConfirmIn, user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """Request the ticked albums of a finished preview as one playlist batch."""
+    job = playlists.get_job(body.jobId, user.id)
+    if not job:
+        raise HTTPException(404, "Import not found (it may have expired).")
+    if job.state != "done" or not job.result:
+        raise HTTPException(409, "This import hasn't finished resolving yet.")
+    if job.confirmed:
+        raise HTTPException(409, "This import was already requested.")
+    wanted = set(body.foreignIds)
+    active = db.active_request_foreign_ids()
+    picked = [a for a in job.result["albums"] if a["foreignId"] in wanted]
+    eligible = {a["foreignId"] for a in picked
+                if not a.get("inLibrary") and a["foreignId"] not in active}
+    if not eligible:
+        return {"batchId": None, "queued": 0, "skipped": len(wanted)}
+    job.confirmed = True
+    batch = db.create_batch(kind="playlist", title=job.result["title"], user_id=user.id,
+                            total=len(eligible), source_url=job.result.get("sourceUrl"))
+    rows = await _enqueue_albums(picked, user, batch["id"])
+    db.set_batch_total(batch["id"], len(rows))
+    return {"batchId": batch["id"], "queued": len(rows), "skipped": len(wanted) - len(rows)}
 
 
 # Resolve at most this many requests' live status concurrently. Bounds the burst

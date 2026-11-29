@@ -8,6 +8,7 @@ import { ArtistDetail } from "./pages/ArtistDetail";
 import { Requests } from "./pages/Requests";
 import { Settings } from "./pages/Settings";
 import { Stats } from "./pages/Stats";
+import { Import } from "./pages/Import";
 
 export default function App() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
           <Route path="artist/:id" element={<ArtistDetail />} />
           <Route path="requests" element={<Requests />} />
           <Route path="stats" element={<Stats />} />
+          <Route path="import" element={<Import />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>

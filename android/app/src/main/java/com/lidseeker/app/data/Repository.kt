@@ -124,4 +124,14 @@ class Repository(private val settings: Settings) {
         api.history(status, q?.takeIf { it.isNotBlank() }, page)
 
     suspend fun requestEvents(id: Int): List<RequestEvent> = api.requestEvents(id)
+
+    suspend fun importSources(): ImportSources = api.importSources()
+
+    /** Start resolving a playlist link / pasted lines / CSV text; poll [importJob]. */
+    suspend fun importPreview(text: String): ImportJob = api.importPreview(ImportPreviewBody(text))
+
+    suspend fun importJob(jobId: String): ImportJob = api.importJob(jobId)
+
+    suspend fun importConfirm(jobId: String, foreignIds: List<String>): ImportConfirmOut =
+        api.importConfirm(ImportConfirmBody(jobId, foreignIds))
 }

@@ -301,3 +301,16 @@ button { font-family: inherit; }
 .stats-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
 .stats-table th { text-align: left; color: var(--text-dim); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--border); }
 .stats-table td { padding: 6px 4px; border-bottom: 1px solid var(--surface-2); font-variant-numeric: tabular-nums; }
+
+/* ---------- Import ---------- */
+.import-text {
+  width: 100%; min-height: 120px; resize: vertical; padding: 11px 14px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); font-size: 14px; font-family: inherit;
+}
+.import-text:focus { outline: none; border-color: var(--accent); }
+.import-check { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+.import-check:disabled { cursor: default; }
+.disabled .row { opacity: 0.55; }
+.unmatched { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-dim); }
+.import-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }

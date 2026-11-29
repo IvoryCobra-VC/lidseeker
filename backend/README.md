@@ -85,6 +85,10 @@ what you enter as the **Server URL** in the app. For LAN-only use, the app accep
 | GET/PUT | `/api/settings` | quality (Soularr only) + ntfy info |
 | GET | `/api/services` | "Open in" links (from `SERVICE_LINKS`) |
 | POST | `/api/search-now` | force a search (alias: `/api/soularr/run`) |
+| GET | `/api/import/sources` | which import sources are available (`spotify` needs `SPOTIFY_CLIENT_ID`/`SECRET`) |
+| POST | `/api/import/preview` | `{text}` (link, "Artist - Track" lines or CSV) → `{jobId,state,progress}` |
+| GET | `/api/import/{jobId}` | poll: `{state: running\|done\|error, progress:{done,total}, result?}` |
+| POST | `/api/import/confirm` | `{jobId, foreignIds[]}` → playlist batch → `{batchId, queued, skipped}` |
 
 All except login require `Authorization: Bearer <token>`.
 

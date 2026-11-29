@@ -212,3 +212,64 @@ data class RequestAllResult(
     val alreadyInLibrary: Int = 0,
     val alreadyRequested: Int = 0,
 )
+
+// --- Playlist import ---------------------------------------------------------
+
+@Serializable
+data class ImportSources(
+    val spotify: Boolean = false,       // server has SPOTIFY_CLIENT_ID/SECRET
+    val listenbrainz: Boolean = true,
+    val text: Boolean = true,
+    val csv: Boolean = true,
+    val maxTracks: Int = 500,
+)
+
+@Serializable
+data class ImportPreviewBody(val text: String)
+
+@Serializable
+data class ImportAlbum(
+    val type: String = "album",
+    val foreignId: String,
+    val title: String,
+    val artist: String? = null,
+    val year: Int? = null,
+    val albumType: String? = null,
+    val imageUrl: String? = null,
+    val inLibrary: Boolean = false,
+    val requested: Boolean = false,
+    val tracksMatched: Int = 1,
+    val trackTitles: List<String> = emptyList(),
+) {
+    /** Owned or already requested → shown, but can't be ticked. */
+    val locked: Boolean get() = inLibrary || requested
+}
+
+@Serializable
+data class ImportResult(
+    val title: String,
+    val source: String,                 // spotify | listenbrainz | csv | text
+    val sourceUrl: String? = null,
+    val totalTracks: Int = 0,
+    val albums: List<ImportAlbum> = emptyList(),
+    val unmatched: List<String> = emptyList(),
+    val notice: String? = null,
+)
+
+@Serializable
+data class ImportProgress(val done: Int = 0, val total: Int = 0)
+
+@Serializable
+data class ImportJob(
+    val jobId: String,
+    val state: String,                  // running | done | error
+    val progress: ImportProgress = ImportProgress(),
+    val result: ImportResult? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class ImportConfirmBody(val jobId: String, val foreignIds: List<String>)
+
+@Serializable
+data class ImportConfirmOut(val batchId: Int? = null, val queued: Int = 0, val skipped: Int = 0)

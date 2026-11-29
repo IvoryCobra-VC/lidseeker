@@ -155,3 +155,37 @@ export type RequestAllOut = {
   alreadyInLibrary: number;
   alreadyRequested: number;
 };
+
+// --- Playlist import ---
+export type ImportSources = {
+  spotify: boolean; // server has SPOTIFY_CLIENT_ID/SECRET
+  listenbrainz: boolean;
+  text: boolean;
+  csv: boolean;
+  maxTracks: number;
+};
+
+export type ImportAlbum = SearchResult & {
+  tracksMatched: number;
+  trackTitles: string[];
+};
+
+export type ImportResult = {
+  title: string;
+  source: string; // spotify | listenbrainz | csv | text
+  sourceUrl?: string | null;
+  totalTracks: number;
+  albums: ImportAlbum[];
+  unmatched: string[];
+  notice?: string | null;
+};
+
+export type ImportJob = {
+  jobId: string;
+  state: "running" | "done" | "error";
+  progress: { done: number; total: number };
+  result?: ImportResult | null;
+  error?: string | null;
+};
+
+export type ImportConfirmOut = { batchId?: number | null; queued: number; skipped: number };

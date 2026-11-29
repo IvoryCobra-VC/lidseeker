@@ -56,6 +56,13 @@ LISTENBRAINZ_SIMILAR_ALGORITHM = os.environ.get(
 # Optional fallback when ListenBrainz errors or knows nothing about an artist.
 LASTFM_API_KEY = os.environ.get("LASTFM_API_KEY", "")
 
+# --- Spotify (playlist import) ---
+# Optional. A free Spotify developer app's client ID + secret (client-credentials
+# flow, no user login) lets Import read public Spotify playlist / album links.
+# Unset → Spotify links are hidden in the Import screen.
+SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "")
+SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "")
+
 # --- Auth: bootstraps the first admin ---
 # On first start these seed the initial admin account; add more users in-app
 # (Settings -> Users). Existing single-user deployments just become the admin.

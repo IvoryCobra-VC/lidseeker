@@ -4,6 +4,9 @@ import type {
   DiscoverCategories,
   Edition,
   HistoryPage,
+  ImportConfirmOut,
+  ImportJob,
+  ImportSources,
   Me,
   MusicRequest,
   Recommendations,
@@ -174,4 +177,17 @@ export const api = {
 
   searchRequestNow: (id: number) =>
     req<ActionResult>(`/requests/${id}/search-now`, { method: "POST" }),
+
+  importSources: () => req<ImportSources>("/import/sources"),
+
+  importPreview: (text: string) =>
+    req<ImportJob>("/import/preview", { method: "POST", body: JSON.stringify({ text }) }),
+
+  importJob: (jobId: string) => req<ImportJob>(`/import/${encodeURIComponent(jobId)}`),
+
+  importConfirm: (jobId: string, foreignIds: string[]) =>
+    req<ImportConfirmOut>("/import/confirm", {
+      method: "POST",
+      body: JSON.stringify({ jobId, foreignIds }),
+    }),
 };
