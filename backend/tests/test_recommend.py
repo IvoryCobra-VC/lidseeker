@@ -59,7 +59,7 @@ def _env(tmp_path, monkeypatch):
     monkeypatch.setattr(recommend, "_http", None)
     monkeypatch.setattr(recommend, "_items", [])
     monkeypatch.setattr(recommend, "_built_at", None)
-    monkeypatch.setattr(recommend, "_last_attempt", 0.0)
+    monkeypatch.setattr(recommend, "_last_attempt", None)
     monkeypatch.setattr(recommend, "_build_task", None)
     monkeypatch.setattr(recommend, "_library_cache", (0.0, []))
     db.init()
@@ -290,3 +290,13 @@ def test_similar_endpoint_flags_in_library(monkeypatch):
     assert by_name["Muse"]["inLibrary"] is False
     assert all(o["type"] == "artist" for o in out)
     assert VA not in {o["foreignId"] for o in out}
+
+
+def test_first_retry_not_blocked_on_freshly_booted_host(monkeypatch):
+    """monotonic() is small right after boot; a never-attempted build must
+    still start (regression: a 0.0 sentinel blocked it for 5 minutes)."""
+    monkeypatch.setattr(recommend.time, "monotonic", lambda: 10.0)
+    started = []
+    monkeypatch.setattr(recommend, "start_build", lambda: started.append(1))
+    recommend.recommendations()
+    assert started == [1]

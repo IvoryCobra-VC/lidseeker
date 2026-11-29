@@ -278,7 +278,10 @@ def aggregate(seed_results: list[tuple[str, list[dict]]], library_mbids: set[str
 # --------------------------------------------------------------------------
 _items: list[dict] = []
 _built_at: Optional[str] = None
-_last_attempt: float = 0.0
+# monotonic() time of the last build attempt; None = never tried. (Not 0.0:
+# monotonic() counts from boot, so on a freshly booted host it is below the
+# retry window and a 0.0 sentinel would block the first retry.)
+_last_attempt: Optional[float] = None
 _build_task: Optional[asyncio.Task] = None
 
 
@@ -346,7 +349,8 @@ def recommendations() -> dict:
     if not config.RECOMMENDATIONS_ENABLED:
         return {"enabled": False, "building": False, "items": [], "updatedAt": None}
     if (_built_at is None and not building()
-            and time.monotonic() - _last_attempt > RETRY_FAILED_BUILD_SECONDS):
+            and (_last_attempt is None
+                 or time.monotonic() - _last_attempt > RETRY_FAILED_BUILD_SECONDS)):
         start_build()
     return {"enabled": True, "building": building(), "items": _items, "updatedAt": _built_at}
 
