@@ -192,6 +192,10 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
   releases; the **decade** and **genre** chips browse by popularity, so "1990s" opens with the decade's
   best-known records rather than whatever came out in December 1999. Filters combine, and on the web
   they live in the URL so Back restores your view.
+- **For you** — "Because you have Radiohead, Portishead": artists similar to the ones you own, from
+  [ListenBrainz](https://listenbrainz.org)'s public similar-artists data (no account or key; optional
+  Last.fm fallback). Built in the background and refreshed daily, cached a week per artist so it barely
+  touches the network. Every artist page also gets a **Similar artists** row.
 - **Smart search** — artists, albums, and individual songs (MusicBrainz metadata via Lidarr). Search an
   artist's name on the Albums tab and their actual studio albums and EPs come first, ahead of
   bootlegs, tributes and other artists' songs that share the name.
@@ -258,6 +262,9 @@ All settings are environment variables on the backend container.
 | `NTFY_URL`, `NTFY_TOPIC` | – | Enable ntfy push notifications |
 | `SERVICE_LINKS` | – | `Name\|url` chips shown under a request, comma-separated |
 | `TRUST_PROXY` | `false` | Set `true` when behind a reverse proxy so rate-limiting uses `X-Forwarded-For` |
+| `RECOMMENDATIONS_ENABLED` | `true` | "For you" + Similar artists. Set `false` to make no calls to ListenBrainz / Last.fm |
+| `LISTENBRAINZ_SIMILAR_ALGORITHM` | `session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30` | ListenBrainz labs similar-artists dataset to query |
+| `LASTFM_API_KEY` | – | Optional Last.fm fallback when ListenBrainz errors or knows nothing about an artist |
 
 **Soularr + slskd adapter (optional)**
 
@@ -296,6 +303,12 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
 
 ### Unreleased
 - **Retry clears Lidarr's blocklist** — a download Lidarr rejected now shows as failed (native mode) and Retry removes the album's blocklist entries before searching again, in both modes.
+- **"Because you have X" recommendations** (web + Android) — a **For you** chip, first on Discover,
+  lists artists similar to the ones in your library ("Because you have A, B"); the artist page gets a
+  **Similar artists** row. Powered by ListenBrainz similar artists (optional Last.fm fallback via
+  `LASTFM_API_KEY`), built in the background at startup and daily, cached per artist for 7 days in a
+  new `similar_cache` table. New `GET /api/recommendations` (`{enabled, building, items, updatedAt}`)
+  and `GET /api/artist/{id}/similar`.
 - **Request history + stats** (web + Android) — each request records a status timeline, shown in the
   expanded row; a new **History** tab includes cleared requests; a new **Stats** page (web `/stats`,
   Android top bar / Settings) shows success rate, median / 90th-percentile time to available, requests

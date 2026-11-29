@@ -21,6 +21,12 @@ interface ApiService {
     @GET("api/artist/{foreignId}/albums")
     suspend fun artistAlbums(@Path("foreignId") foreignId: String): List<SearchResult>
 
+    @GET("api/artist/{foreignId}/similar")
+    suspend fun similarArtists(@Path("foreignId") foreignId: String): List<SearchResult>
+
+    @GET("api/recommendations")
+    suspend fun recommendations(): Recommendations
+
     @GET("api/album/{foreignId}/tracks")
     suspend fun albumTracks(@Path("foreignId") foreignId: String): List<Track>
 

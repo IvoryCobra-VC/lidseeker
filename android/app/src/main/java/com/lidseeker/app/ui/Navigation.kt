@@ -143,6 +143,7 @@ fun AppRoot() {
                 foreignId = entry.arguments?.getString("foreignId").orEmpty(),
                 artistName = entry.arguments?.getString("name").orEmpty(),
                 onBack = { nav.popBackStack() },
+                onArtistClick = { id, name -> nav.navigate(Routes.artist(id, name)) },
             )
         }
     }

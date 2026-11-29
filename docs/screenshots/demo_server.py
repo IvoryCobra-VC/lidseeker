@@ -44,6 +44,22 @@ NEW = [
     ("Motorway Prayers", "The Lantern Rooms", 2025), ("Sugar Radio", "Polly Kestrel", 2025),
 ]
 
+# "For you" recommendations (dummy artists): (name, because-seeds).
+RECOMMENDED = [
+    ("Velvet Static", ["Lumen Drive", "Coral Static", "Orla Finch"]),
+    ("The Night Ferries", ["Lumen Drive", "Pale Atlas"]),
+    ("Juniper Wires", ["Kid Ozone", "Static Doves"]),
+    ("Marigold Transit", ["Orla Finch"]),
+    ("Saltwater Arcade", ["Saint Marlowe", "Polly Kestrel"]),
+    ("Halcyon Rooms", ["The Lantern Rooms"]),
+]
+SIMILAR = [("Velvet Static", False), ("Coral Static", True), ("The Night Ferries", False),
+           ("Pale Atlas", True), ("Halcyon Rooms", False)]
+
+def artist_row(name, in_lib=False):
+    return {"type": "artist", "foreignId": fid(name), "title": name, "imageUrl": None,
+            "inLibrary": in_lib, "requested": False}
+
 def fid(*parts):
     return hashlib.md5("|".join(parts).encode()).hexdigest()[:12]
 
@@ -170,6 +186,13 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json([album(t, a, y) for t, a, y in rows])
         if p == "/search":
             return self.send_json(artist_albums("lumen-drive")[:8])
+        if p == "/recommendations":
+            items = [{"artist": artist_row(n), "because": b, "score": round(9.0 - i, 1)}
+                     for i, (n, b) in enumerate(RECOMMENDED)]
+            return self.send_json({"enabled": True, "building": False, "items": items,
+                                   "updatedAt": "2026-11-29T04:00:00Z"})
+        if p.startswith("/artist/") and p.endswith("/similar"):
+            return self.send_json([artist_row(n, lib) for n, lib in SIMILAR])
         if p.startswith("/artist/") and p.endswith("/albums"):
             return self.send_json(artist_albums(unquote(p.split("/")[2])))
         if p == "/requests":

@@ -83,6 +83,22 @@ data class HistoryPage(
     val total: Int = 0,
 )
 
+/** "Because you have X": an artist not in the library + the owned artists that led to it. */
+@Serializable
+data class Recommendation(
+    val artist: SearchResult,            // type "artist", foreignId = MBID
+    val because: List<String> = emptyList(),
+    val score: Double = 0.0,
+)
+
+@Serializable
+data class Recommendations(
+    val enabled: Boolean = true,
+    val building: Boolean = false,       // first build after server start still running
+    val items: List<Recommendation> = emptyList(),
+    val updatedAt: String? = null,
+)
+
 @Serializable
 data class DiscoverCategories(
     val genres: List<String> = emptyList(),

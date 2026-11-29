@@ -10,8 +10,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -47,6 +53,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lidseeker.app.data.Repository
 import com.lidseeker.app.data.SearchResult
 import com.lidseeker.app.data.Track
+import com.lidseeker.app.ui.CoverArt
 import com.lidseeker.app.ui.ExpandableAlbumCard
 import com.lidseeker.app.ui.repoFactory
 import kotlinx.coroutines.launch
@@ -60,6 +67,9 @@ class ArtistDetailViewModel(private val repo: Repository) : ViewModel() {
     var error by mutableStateOf<String?>(null)
         private set
     var requesting by mutableStateOf(false)
+        private set
+    /** "Similar artists" row — best-effort; stays empty on any failure. */
+    var similar by mutableStateOf<List<SearchResult>>(emptyList())
         private set
 
     /** Per-album request outcome: "loading" | "done" | "error". */
@@ -82,6 +92,10 @@ class ArtistDetailViewModel(private val repo: Repository) : ViewModel() {
             } finally {
                 loading = false
             }
+        }
+        viewModelScope.launch {
+            similar = emptyList()
+            similar = runCatching { repo.similarArtists(foreignId) }.getOrDefault(emptyList())
         }
     }
 
@@ -183,9 +197,55 @@ private fun AlbumCard(album: SearchResult, vm: ArtistDetailViewModel) {
     )
 }
 
+/** Horizontal "Similar artists" row; tapping one opens that artist's page. */
 @Composable
-private fun AlbumList(items: List<SearchResult>, vm: ArtistDetailViewModel) {
-    if (items.isEmpty()) {
+private fun SimilarArtistsRow(artists: List<SearchResult>, onArtistClick: (String, String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(
+            "Similar artists",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(artists, key = { it.foreignId }) { a ->
+                Column(
+                    Modifier
+                        .width(88.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onArtistClick(a.foreignId, a.title) }
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CoverArt(a.imageUrl, Modifier.size(72.dp).clip(CircleShape), contentDescription = a.title)
+                    Text(
+                        a.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    if (a.inLibrary) {
+                        Text(
+                            "In library",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumList(
+    items: List<SearchResult>,
+    vm: ArtistDetailViewModel,
+    onArtistClick: (String, String) -> Unit,
+) {
+    if (items.isEmpty() && vm.similar.isEmpty()) {
         Box(Modifier.fillMaxSize(), Alignment.Center) {
             Text("Nothing here", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -196,7 +256,15 @@ private fun AlbumList(items: List<SearchResult>, vm: ArtistDetailViewModel) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (items.isEmpty()) {
+            item(key = "empty") {
+                Text("Nothing here", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         items(items, key = { it.foreignId }) { album -> AlbumCard(album, vm) }
+        if (vm.similar.isNotEmpty()) {
+            item(key = "similar") { SimilarArtistsRow(vm.similar, onArtistClick) }
+        }
     }
 }
 
@@ -206,6 +274,7 @@ fun ArtistDetailScreen(
     foreignId: String,
     artistName: String,
     onBack: () -> Unit,
+    onArtistClick: (foreignId: String, name: String) -> Unit = { _, _ -> },
 ) {
     val vm: ArtistDetailViewModel = viewModel(factory = repoFactory { ArtistDetailViewModel(it) })
     LaunchedEffect(foreignId) { vm.load(foreignId) }
@@ -271,7 +340,7 @@ fun ArtistDetailScreen(
                         }
                     }
                     val items = if (selectedTab == 0) vm.albumsTab() else vm.singlesEpsTab()
-                    AlbumList(items, vm)
+                    AlbumList(items, vm, onArtistClick)
                 }
             }
         }
