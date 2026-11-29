@@ -207,7 +207,7 @@ def test_request_album_existing_artist_sets_artist_monitored():
     async def fake_set_artist_monitored(artist_id, monitored):
         calls["set_artist_monitored"] = (artist_id, monitored)
 
-    async def fake_wait_for_album(artist_id, foreign_id):
+    async def fake_wait_for_album(artist_id, foreign_id, **_kw):
         return {"id": 99, "foreignAlbumId": "alb-1"}
 
     async def fake_monitor_album(artist_id, album_id):
@@ -254,14 +254,14 @@ def test_request_album_new_artist_does_not_call_set_artist_monitored():
     async def fake_find(foreign_id):
         return None  # not in library
 
-    async def fake_add_artist(lookup, monitor, search_missing):
+    async def fake_add_artist(lookup, monitor, search_missing, **_kw):
         calls["add_artist"] = {"monitor": monitor}
         return {"id": 20}
 
     async def fake_set_artist_monitored(artist_id, monitored):
         calls["set_artist_monitored"] = (artist_id, monitored)
 
-    async def fake_wait_for_album(artist_id, foreign_id):
+    async def fake_wait_for_album(artist_id, foreign_id, **_kw):
         return {"id": 100, "foreignAlbumId": "alb-2"}
 
     async def fake_monitor_album(artist_id, album_id):
@@ -275,6 +275,7 @@ def test_request_album_new_artist_does_not_call_set_artist_monitored():
         patch.object(lidarr, "lookup_album_by_id", fake_lookup),
         patch.object(lidarr, "find_library_artist", fake_find),
         patch.object(lidarr, "add_artist", fake_add_artist),
+        patch.object(lidarr.config, "AUTO_FIX_METADATA_PROFILE", False),
         patch.object(lidarr, "set_artist_monitored", fake_set_artist_monitored),
         patch.object(lidarr, "_wait_for_album", fake_wait_for_album),
         patch.object(lidarr, "_monitor_album", fake_monitor_album),

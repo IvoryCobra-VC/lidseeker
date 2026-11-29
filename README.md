@@ -205,6 +205,9 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
 - **One-tap requests** — Lidseeker adds the artist (unmonitored), monitors just that album, and kicks
   off a search. Pick several albums on an artist page and request them together. Song requests
   confirm that the whole album will be fetched.
+- **Singles, EPs, live albums and soundtracks just work** — if the artist's Lidarr metadata profile
+  filters that type out, Lidseeker moves the artist onto an all-types profile without monitoring any
+  of the extra releases that appear (`AUTO_FIX_METADATA_PROFILE`, on by default).
 - **Live request pipeline** — every request shows a 5-stage tracker (requested → searching →
   downloading → importing → available) with a progress bar, pushed instantly via **Server-Sent Events**.
 - **Status at a glance** — the web UI shows a ready / downloading / pending / failed summary; the
@@ -251,6 +254,7 @@ All settings are environment variables on the backend container.
 | `ROOT_FOLDER_PATH` | `/music` | Lidarr root folder used when adding artists |
 | `QUALITY_PROFILE_ID` | `1` | Lidarr quality profile id |
 | `METADATA_PROFILE_ID` | `1` | Lidarr metadata profile id |
+| `AUTO_FIX_METADATA_PROFILE` | `true` | When a requested single / EP / live album is filtered out by the artist's metadata profile, switch that artist to a profile allowing every album type (creates "Lidseeker (all types)" if needed). Only the requested album is monitored |
 | `NTFY_URL`, `NTFY_TOPIC` | – | Enable ntfy push notifications |
 | `SERVICE_LINKS` | – | `Name\|url` chips shown under a request, comma-separated |
 | `TRUST_PROXY` | `false` | Set `true` when behind a reverse proxy so rate-limiting uses `X-Forwarded-For` |
@@ -304,6 +308,9 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   "Artist: X — 3/12 ready" header. Groundwork for upcoming bulk requests.
 - Existing databases migrate automatically; requests made before the upgrade get one history entry and
   are left out of the timing stats.
+- **Metadata-profile self-heal** — requesting a single / EP / live / soundtrack release for an artist whose
+  Lidarr metadata profile hides that type now moves the artist onto an all-types profile (only the
+  requested album gets monitored) instead of failing with "Couldn't find this album in Lidarr".
 
 ### v0.5.1-beta
 Two community fixes — thank you!

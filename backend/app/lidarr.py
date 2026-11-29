@@ -608,7 +608,8 @@ async def find_library_artist(foreign_artist_id: str) -> Optional[dict]:
     return None
 
 
-async def add_artist(lookup_artist: dict, monitor: str, search_missing: bool) -> dict:
+async def add_artist(lookup_artist: dict, monitor: str, search_missing: bool,
+                     metadata_profile_id: Optional[int] = None) -> dict:
     """POST a fresh artist into the library.
 
     `monitorNewItems` MUST track the request scope. Left unset it defaults to
@@ -621,7 +622,7 @@ async def add_artist(lookup_artist: dict, monitor: str, search_missing: bool) ->
     payload.update(
         {
             "qualityProfileId": config.QUALITY_PROFILE_ID,
-            "metadataProfileId": config.METADATA_PROFILE_ID,
+            "metadataProfileId": metadata_profile_id or config.METADATA_PROFILE_ID,
             "rootFolderPath": config.ROOT_FOLDER_PATH,
             "monitored": True,
             "monitorNewItems": "all" if monitor == "all" else "none",
@@ -729,9 +730,9 @@ async def _run_command(name: str, wait: bool = True, timeout: float = 60.0,
                 return
 
 
-async def refresh_artist(artist_id: int) -> None:
+async def refresh_artist(artist_id: int, timeout: float = 60.0) -> None:
     """Refresh the artist and wait for it to finish (see _run_command)."""
-    await _run_command("RefreshArtist", artistId=artist_id)
+    await _run_command("RefreshArtist", timeout=timeout, artistId=artist_id)
 
 
 async def _get_album(album_id: int) -> dict:
@@ -802,6 +803,230 @@ async def ensure_album_monitored(artist_id: int, album_id: int) -> bool:
 
 
 # --------------------------------------------------------------------------
+# Metadata-profile self-heal
+# --------------------------------------------------------------------------
+# A Lidarr metadata profile filters which release groups an artist gets: the
+# common "Album + Studio only" profile hides every single, EP, live album and
+# soundtrack, so requesting one never materialises it under the artist. These
+# helpers find (or create) a profile allowing every album type and move the
+# artist onto it — without letting the extra albums that appear get monitored.
+ALL_TYPES_PROFILE_NAME = "Lidseeker (all types)"
+_all_types_profile_id: Optional[int] = None
+
+# One lock per artist (keyed by MusicBrainz artist id, so it also covers adding
+# a new artist) around the add / profile-switch / monitor sequence: two
+# requests for the same artist must not interleave a profile switch with the
+# other's monitoring.
+_artist_locks: dict[str, asyncio.Lock] = {}
+
+
+def _artist_lock(key: str) -> asyncio.Lock:
+    lock = _artist_locks.get(key)
+    if lock is None:
+        lock = _artist_locks[key] = asyncio.Lock()
+    return lock
+
+
+def _type_name(t) -> str:
+    """Album types come as plain strings on album lookups and as {id, name}
+    (wrapped in {albumType: ...} / {releaseStatus: ...}) on profiles."""
+    if isinstance(t, dict):
+        for k in ("albumType", "releaseStatus"):
+            if k in t:
+                return _type_name(t[k])
+        return str(t.get("name") or "")
+    return str(t or "")
+
+
+def _allowed_names(profile: dict, key: str) -> set[str]:
+    return {
+        _type_name(item).lower()
+        for item in (profile.get(key) or [])
+        if item.get("allowed")
+    }
+
+
+def _all_names(profile: dict, key: str) -> set[str]:
+    return {_type_name(item).lower() for item in (profile.get(key) or [])}
+
+
+def profile_allows(profile: dict, album_type: Optional[str],
+                   secondary_types: list) -> bool:
+    """Does this metadata profile let an album of this primary type +
+    secondary types through? No secondary types counts as "Studio"."""
+    primary = _allowed_names(profile, "primaryAlbumTypes")
+    secondary = _allowed_names(profile, "secondaryAlbumTypes")
+    if (album_type and album_type.lower() not in primary
+            and album_type.lower() in _all_names(profile, "primaryAlbumTypes")):
+        return False
+    known = _all_names(profile, "secondaryAlbumTypes")
+    names = [_type_name(t).lower() for t in (secondary_types or [])] or ["studio"]
+    # A type the profile doesn't list at all can't be filtered by it.
+    return all(n in secondary or n not in known for n in names)
+
+
+def _allows_everything(profile: dict, schema: dict) -> bool:
+    return all(
+        _all_names(schema, key) <= _allowed_names(profile, key)
+        for key in ("primaryAlbumTypes", "secondaryAlbumTypes")
+    )
+
+
+def _widen(profile: dict, schema: dict) -> dict:
+    """Copy of `profile` with every primary + secondary album type from the
+    schema allowed. Release statuses stay exactly as the profile has them
+    (usually Official only) — only album types are widened."""
+    out = dict(profile)
+    for key in ("primaryAlbumTypes", "secondaryAlbumTypes"):
+        out[key] = [
+            {**item, "allowed": True}
+            for item in (schema.get(key) or profile.get(key) or [])
+        ]
+    if profile is schema or not out.get("releaseStatuses"):
+        out["releaseStatuses"] = [
+            {**item, "allowed": _type_name(item).lower() == "official"}
+            for item in (schema.get("releaseStatuses") or [])
+        ]
+    return out
+
+
+async def _metadata_profiles() -> list[dict]:
+    async with _client() as c:
+        r = await c.get("/metadataprofile")
+        r.raise_for_status()
+        return r.json()
+
+
+async def _metadata_profile(profile_id: Optional[int]) -> Optional[dict]:
+    for p in await _metadata_profiles():
+        if p.get("id") == profile_id:
+            return p
+    return None
+
+
+async def ensure_all_types_profile() -> int:
+    """Id of a metadata profile allowing every primary + secondary album type
+    Lidarr knows (per /metadataprofile/schema). Reuses an existing one, else
+    creates "Lidseeker (all types)": a clone of METADATA_PROFILE_ID with all
+    album types allowed. Cached for the process lifetime."""
+    global _all_types_profile_id
+    if _all_types_profile_id is not None:
+        return _all_types_profile_id
+    async with _client() as c:
+        r = await c.get("/metadataprofile/schema")
+        r.raise_for_status()
+        schema = r.json()
+    profiles = await _metadata_profiles()
+    # Prefer the configured default if it already allows everything, then our
+    # own profile, then any other.
+    profiles.sort(key=lambda p: (
+        p.get("id") != config.METADATA_PROFILE_ID,
+        p.get("name") != ALL_TYPES_PROFILE_NAME,
+    ))
+    for p in profiles:
+        if _allows_everything(p, schema):
+            _all_types_profile_id = p["id"]
+            return p["id"]
+    ours = next((p for p in profiles if p.get("name") == ALL_TYPES_PROFILE_NAME), None)
+    async with _client() as c:
+        if ours:
+            # Ours exists but Lidarr has since gained a type — widen it in place.
+            r = await c.put(f"/metadataprofile/{ours['id']}", json=_widen(ours, schema))
+            r.raise_for_status()
+            _all_types_profile_id = ours["id"]
+            return ours["id"]
+        base = next((p for p in profiles if p.get("id") == config.METADATA_PROFILE_ID),
+                    None) or schema
+        new = _widen(base, schema)
+        new.pop("id", None)
+        new["name"] = ALL_TYPES_PROFILE_NAME
+        r = await c.post("/metadataprofile", json=new)
+        r.raise_for_status()
+        _all_types_profile_id = r.json()["id"]
+        return _all_types_profile_id
+
+
+async def _profile_for_new_artist(album_type: Optional[str],
+                                  secondary_types: list) -> Optional[int]:
+    """Metadata profile to add a brand-new artist on: None (the configured
+    default) when it lets the requested album through, else the all-types one."""
+    base = await _metadata_profile(config.METADATA_PROFILE_ID)
+    if base is not None and profile_allows(base, album_type, secondary_types):
+        return None
+    return await ensure_all_types_profile()
+
+
+async def _put_artist(artist: dict) -> None:
+    async with _client() as c:
+        r = await c.put(f"/artist/{artist['id']}", json=artist)
+        r.raise_for_status()
+
+
+async def _get_artist(artist_id: int) -> dict:
+    async with _client() as c:
+        r = await c.get(f"/artist/{artist_id}")
+        r.raise_for_status()
+        return r.json()
+
+
+async def _switch_to_all_types(artist_id: int, foreign_album_id: str) -> Optional[dict]:
+    """Move an existing artist onto the all-types profile so `foreign_album_id`
+    materialises, WITHOUT monitoring anything else. Caller holds the artist lock.
+
+    1. snapshot the artist's album ids + monitorNewItems;
+    2. monitorNewItems="none" + switch metadataProfileId (one artist PUT);
+    3. blocking RefreshArtist, then look for the album;
+    4. unmonitor every album that wasn't in the snapshot except the requested
+       one, and restore monitorNewItems — so a monitorNewItems="all" artist
+       doesn't suddenly start downloading all of its singles and EPs.
+    Returns the album, or None if it still didn't appear."""
+    target = await ensure_all_types_profile()
+    artist = await _get_artist(artist_id)
+    if artist.get("metadataProfileId") == target:
+        return None   # already on it — the album is missing for another reason
+    before = {a.get("id") for a in await _albums_for_artist_id(artist_id)}
+    original_new_items = artist.get("monitorNewItems") or "all"
+    artist["monitorNewItems"] = "none"
+    artist["metadataProfileId"] = target
+    await _put_artist(artist)
+    album = None
+    try:
+        await refresh_artist(artist_id, timeout=300.0)
+        album = await _wait_for_album(artist_id, foreign_album_id, tries=5)
+    finally:
+        extra = [
+            a["id"] for a in await _albums_for_artist_id(artist_id)
+            if a.get("id") not in before and a.get("foreignAlbumId") != foreign_album_id
+        ]
+        if extra:
+            await set_album_monitored(extra, False)
+        if original_new_items != "none":
+            fresh = await _get_artist(artist_id)
+            fresh["monitorNewItems"] = original_new_items
+            await _put_artist(fresh)
+    return album
+
+
+def _missing_reason(profile_blocked: bool, album_type: Optional[str],
+                    secondary_types: list) -> str:
+    """User-facing reason a requested album never appeared under its artist."""
+    if profile_blocked:
+        kind = " / ".join(
+            [album_type or "album"] + [_type_name(t) for t in secondary_types or []]
+        )
+        return (
+            f"This artist's Lidarr metadata profile doesn't include {kind} "
+            "releases, so Lidarr won't list this album. Allow that type in the "
+            "profile (or set AUTO_FIX_METADATA_PROFILE=true) and tap Retry."
+        )
+    return (
+        "Couldn't find this album in Lidarr to download — Lidarr doesn't list it "
+        "under this artist (often a Various Artists / compilation release filed "
+        "under another artist)."
+    )
+
+
+# --------------------------------------------------------------------------
 # Request orchestration
 # --------------------------------------------------------------------------
 async def request_album(foreign_album_id: str) -> dict:
@@ -815,39 +1040,66 @@ async def request_album(foreign_album_id: str) -> dict:
         raise ValueError("Album not found in Lidarr metadata")
     artist = info.get("artist", {}) or {}
     foreign_artist_id = artist.get("foreignArtistId")
+    album_type = info.get("albumType")
+    secondary_types = info.get("secondaryTypes") or []
 
-    existing = await find_library_artist(foreign_artist_id)
-    if existing:
-        artist_id = existing["id"]
-        # Lidarr only includes albums of *monitored* artists in its
-        # wanted/missing list (the pool Soularr reads). If the user had the
-        # artist unmonitored (e.g. after carefully curating what to grab),
-        # we must flip it ON so the newly-requested album is eligible.
-        # set_artist_monitored is a plain PUT — it toggles only the top-level
-        # flag; per-album monitoring is left untouched.
-        await set_artist_monitored(artist_id, True)
-    else:
-        created = await add_artist(artist, monitor="none", search_missing=False)
-        artist_id = created["id"]
+    async with _artist_lock(foreign_artist_id or foreign_album_id):
+        existing = await find_library_artist(foreign_artist_id)
+        profile_blocked = False
+        if existing:
+            artist_id = existing["id"]
+            # Lidarr only includes albums of *monitored* artists in its
+            # wanted/missing list (the pool Soularr reads). If the user had the
+            # artist unmonitored (e.g. after carefully curating what to grab),
+            # we must flip it ON so the newly-requested album is eligible.
+            # set_artist_monitored is a plain PUT — it toggles only the top-level
+            # flag; per-album monitoring is left untouched.
+            await set_artist_monitored(artist_id, True)
+            # An existing artist already has its albums listed, so when the
+            # album isn't there and the profile filters its type out, don't
+            # sit through the full wait first.
+            album = await _wait_for_album(artist_id, foreign_album_id, tries=1)
+            if album is None:
+                profile = await _metadata_profile(existing.get("metadataProfileId"))
+                profile_blocked = (
+                    profile is not None
+                    and not profile_allows(profile, album_type, secondary_types)
+                )
+                if profile_blocked and config.AUTO_FIX_METADATA_PROFILE:
+                    album = await _switch_to_all_types(artist_id, foreign_album_id)
+                    profile_blocked = False
+                elif not profile_blocked:
+                    album = await _wait_for_album(artist_id, foreign_album_id)
+        else:
+            profile_id = None
+            if config.AUTO_FIX_METADATA_PROFILE:
+                profile_id = await _profile_for_new_artist(album_type, secondary_types)
+            created = await add_artist(artist, monitor="none", search_missing=False,
+                                       metadata_profile_id=profile_id)
+            artist_id = created["id"]
+            album = await _wait_for_album(artist_id, foreign_album_id)
 
-    album = await _wait_for_album(artist_id, foreign_album_id)
-    album_id = album["id"] if album else None
-    if album_id:
-        if not await _monitor_album(artist_id, album_id):
-            raise RuntimeError(
-                "Couldn't get Lidarr to monitor this album (its tracks never "
-                "loaded). Tap Retry to try again."
-            )
-        if config.TRIGGER_ALBUM_SEARCH:
-            await album_search([album_id])
+        album_id = album["id"] if album else None
+        if album_id:
+            if not await _monitor_album(artist_id, album_id):
+                raise RuntimeError(
+                    "Couldn't get Lidarr to monitor this album (its tracks never "
+                    "loaded). Tap Retry to try again."
+                )
+            if config.TRIGGER_ALBUM_SEARCH:
+                await album_search([album_id])
 
-    return {
+    result = {
         "lidarr_artist_id": artist_id,
         "lidarr_album_id": album_id,
         "title": info.get("title"),
         "artist": artist.get("artistName"),
         "imageUrl": _best_image(info.get("images", []), "album"),
     }
+    if not album_id:
+        result["missing_reason"] = _missing_reason(profile_blocked, album_type,
+                                                   secondary_types)
+    return result
 
 
 async def request_artist(foreign_artist_id: str) -> dict:
