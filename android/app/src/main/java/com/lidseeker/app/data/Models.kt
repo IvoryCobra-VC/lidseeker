@@ -59,6 +59,28 @@ data class MusicRequest(
     val status: String,          // pending | downloading | available | error
     val createdAt: String,
     val pipeline: Pipeline? = null,
+    val requestedBy: String? = null,       // username; only sent to admins
+    // Batch grouping (whole artist / imported playlist). Ready/total include cleared rows.
+    val batchId: Int? = null,
+    val batchTitle: String? = null,
+    val batchKind: String? = null,         // artist | playlist
+    val batchReady: Int? = null,
+    val batchTotal: Int? = null,
+    val releaseForeignId: String? = null,
+    val availableAt: String? = null,
+    val failureReason: String? = null,
+    val hidden: Boolean = false,           // cleared from the list — History only
+)
+
+@Serializable
+data class RequestEvent(val status: String, val at: String, val detail: String? = null)
+
+@Serializable
+data class HistoryPage(
+    val items: List<MusicRequest> = emptyList(),
+    val page: Int = 1,
+    val pageSize: Int = 50,
+    val total: Int = 0,
 )
 
 @Serializable
@@ -101,4 +123,25 @@ data class StatsOut(
     val pending: Int,
     val downloading: Int,
     val failed: Int,
+    // History — every request incl. cleared ones. Defaults keep older servers working.
+    val allTime: Int = 0,
+    val successRate: Double? = null,          // 0..1
+    val medianHoursToAvailable: Double? = null,
+    val p90HoursToAvailable: Double? = null,
+    val byMonth: List<MonthStat> = emptyList(),
+    val failureReasons: List<ReasonCount> = emptyList(),
+    val topArtists: List<ArtistCount> = emptyList(),
+    val byUser: List<UserStat>? = null,       // admins only
 )
+
+@Serializable
+data class MonthStat(val month: String, val requested: Int, val available: Int, val failed: Int)
+
+@Serializable
+data class ReasonCount(val reason: String, val n: Int)
+
+@Serializable
+data class ArtistCount(val artist: String, val n: Int)
+
+@Serializable
+data class UserStat(val username: String, val requested: Int, val available: Int, val failed: Int)

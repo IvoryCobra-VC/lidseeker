@@ -17,8 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, auth, config, db, lidarr, notify, slskd, soularr_cfg, soularr_ctl
 from .ratelimit import SlidingWindowLimiter, client_ip, login_limiter
 from .schemas import (
-    ActionResult, DiscoverCategories, LoginIn, Me, PasswordChange, RequestIn, RequestOut,
-    SearchResult, ServiceLink, Settings, SettingsIn, StatsOut, TokenOut, Track, User, UserCreate,
+    ActionResult, DiscoverCategories, HistoryPage, LoginIn, Me, PasswordChange, RequestEvent,
+    RequestIn, RequestOut, SearchResult, ServiceLink, Settings, SettingsIn, StatsOut, TokenOut,
+    Track, User, UserCreate,
 )
 
 # Uvicorn only configures its own loggers; without this the app's log.info
@@ -185,7 +186,9 @@ async def _track_search_attempts(row: dict) -> None:
     attempts = (row["search_attempts"] or 0) + 1
     db.bump_search_attempt(row["id"], attempts)
     if attempts >= config.SEARCH_GIVE_UP_ATTEMPTS:
-        db.update_status(row["id"], "failed")
+        db.update_status(
+            row["id"], "failed", failure_reason=db.GAVE_UP_REASON.format(n=attempts)
+        )
         log.info("request %s gave up after %d fruitless searches", row["id"], attempts)
 
 
@@ -408,7 +411,61 @@ async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
     except Exception as e:  # noqa: BLE001 — surface failure on the request row
         log.exception("request %s failed", req_id)
         # Keep the title/art shown on the row — just flag the error + offer Retry.
-        db.set_request_error(req_id, str(e))
+        db.set_request_error(req_id, str(e), _failure_reason(e))
+
+
+def _failure_reason(exc: Exception) -> str:
+    """Short, groupable reason for the stats page (the full message stays in
+    the row's `error`)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"Lidarr returned HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return "Couldn't reach Lidarr"
+    return db.short_reason(str(exc)) if str(exc).strip() else type(exc).__name__
+
+
+# Strong refs to fire-and-forget tasks so they aren't garbage-collected mid-run.
+_background_tasks: set[asyncio.Task] = set()
+
+
+async def _process_sequentially(request_ids: list[int]) -> None:
+    """Run the add pipeline for each request ONE AT A TIME. Bulk adds of the
+    same (new) artist in parallel race to create it; one after another, the
+    first adds the artist and the rest just monitor their album."""
+    for rid in request_ids:
+        row = db.get_request(rid)
+        if not row or row["status"] != "pending":
+            continue   # deleted or changed while queued
+        await _process_request(rid, row["type"], row["foreign_id"])
+
+
+async def _enqueue_albums(albums: list[dict], user: auth.CurrentUser, batch_id: int | None,
+                          release_ids: dict[str, str] | None = None) -> list[dict]:
+    """Bulk-request albums (SearchResult-shaped dicts: foreignId, title, artist,
+    imageUrl, inLibrary). Upserts one pending row per album — skipping ones in
+    the library, already requested, or repeated — tagged with `batch_id` and the
+    chosen edition from `release_ids` ({foreignId: releaseForeignId}), then
+    processes them sequentially in one background task. Returns the new rows."""
+    active = db.active_request_foreign_ids()
+    release_ids = release_ids or {}
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for album in albums:
+        fid = album.get("foreignId")
+        if not fid or fid in seen or fid in active or album.get("inLibrary"):
+            continue
+        seen.add(fid)
+        rows.append(db.upsert_request(
+            type="album", foreign_id=fid, title=album.get("title") or fid,
+            artist=album.get("artist"), image_url=album.get("imageUrl"),
+            lidarr_artist_id=None, lidarr_album_id=None, status="pending",
+            user_id=user.id, batch_id=batch_id, release_foreign_id=release_ids.get(fid),
+        ))
+    if rows:
+        task = asyncio.create_task(_process_sequentially([r["id"] for r in rows]))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+    return rows
 
 
 @app.post("/api/request", response_model=RequestOut)
@@ -459,6 +516,9 @@ async def list_requests(user: auth.CurrentUser = Depends(auth.require_user)) -> 
     # Admins see everyone's requests (with the requester shown); others see only theirs.
     rows = db.list_requests() if user.is_admin else db.list_requests(user_id=user.id)
     names = db.usernames_by_id() if user.is_admin else {}
+    batch_ids = sorted({r["batch_id"] for r in rows if r.get("batch_id")})
+    batches = db.get_batches(batch_ids)
+    progress = db.batch_progress(batch_ids)
     # Fetch Lidarr's download queue ONCE for the whole batch (not per row).
     queue_index = await lidarr.queue_index()
     sem = asyncio.Semaphore(_REQUESTS_CONCURRENCY)
@@ -482,7 +542,11 @@ async def list_requests(user: auth.CurrentUser = Depends(auth.require_user)) -> 
                 row["artist"], row["status"], row["created_at"],
                 queue_index=queue_index,
             )
-            return _to_out(row, pipeline, requested_by=names.get(row.get("user_id")))
+            return _to_out(
+                row, pipeline, requested_by=names.get(row.get("user_id")),
+                batch=batches.get(row.get("batch_id")),
+                progress=progress.get(row.get("batch_id")),
+            )
 
     # gather preserves input order, so rows stay newest-first.
     return await asyncio.gather(*(_resolve(row) for row in rows))
@@ -647,7 +711,8 @@ async def search_now(_user: auth.CurrentUser = Depends(auth.require_user)) -> di
     return {"ok": True, "message": "Searching now — this can take a minute."}
 
 
-def _to_out(row: dict, pipeline: dict | None = None, requested_by: str | None = None) -> dict:
+def _to_out(row: dict, pipeline: dict | None = None, requested_by: str | None = None,
+            batch: dict | None = None, progress: dict | None = None) -> dict:
     return {
         "id": row["id"],
         "type": row["type"],
@@ -659,6 +724,15 @@ def _to_out(row: dict, pipeline: dict | None = None, requested_by: str | None = 
         "createdAt": row["created_at"],
         "pipeline": pipeline,
         "requestedBy": requested_by,
+        "batchId": row.get("batch_id"),
+        "batchTitle": batch["title"] if batch else None,
+        "batchKind": batch["kind"] if batch else None,
+        "batchReady": progress["available"] if progress else None,
+        "batchTotal": progress["total"] if progress else None,
+        "releaseForeignId": row.get("release_foreign_id"),
+        "availableAt": row.get("available_at"),
+        "failureReason": row.get("failure_reason"),
+        "hidden": bool(row.get("hidden")),
     }
 
 
@@ -710,7 +784,8 @@ async def sse_stream(
 # --------------------------------------------------------------------------
 @app.post("/api/requests/clear-available", response_model=ActionResult)
 async def clear_available(user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
-    """Delete all requests that are in the 'available' state.
+    """Clear all requests that are in the 'available' state off the list. They're
+    hidden, not deleted, so they stay in History and the stats.
 
     Admins clear everyone's available requests; regular users clear only their own."""
     user_id = None if user.is_admin else user.id
@@ -751,9 +826,52 @@ async def search_request_now(
 # Stats
 # --------------------------------------------------------------------------
 @app.get("/api/stats", response_model=StatsOut)
-async def stats(_user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
-    """Request counts by status for a quick dashboard summary."""
-    return db.request_stats()
+async def stats(user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
+    """Request counts by status plus history stats (success rate, time to
+    available, per month, failure reasons, top artists). Admins see everyone's
+    (and a per-user breakdown); other users see their own."""
+    return db.request_stats(user_id=None if user.is_admin else user.id)
+
+
+@app.get("/api/requests/history", response_model=HistoryPage)
+async def request_history(
+    status: Optional[str] = Query(None, pattern="^(pending|downloading|available|failed|error)$"),
+    q: Optional[str] = Query(None, max_length=200),
+    page: int = Query(1, ge=1),
+    user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """Every request including cleared ones, newest first, 50 a page. No live
+    Lidarr lookups — this is the record, not the pipeline."""
+    rows, total = db.request_history(
+        user_id=None if user.is_admin else user.id, status=status,
+        q=(q or "").strip() or None, page=page,
+    )
+    names = db.usernames_by_id() if user.is_admin else {}
+    batch_ids = sorted({r["batch_id"] for r in rows if r.get("batch_id")})
+    batches = db.get_batches(batch_ids)
+    progress = db.batch_progress(batch_ids)
+    return {
+        "items": [
+            _to_out(r, requested_by=names.get(r.get("user_id")),
+                    batch=batches.get(r.get("batch_id")),
+                    progress=progress.get(r.get("batch_id")))
+            for r in rows
+        ],
+        "page": page,
+        "pageSize": db.HISTORY_PAGE_SIZE,
+        "total": total,
+    }
+
+
+@app.get("/api/requests/{rid}/events", response_model=list[RequestEvent])
+async def request_events(rid: int, user: auth.CurrentUser = Depends(auth.require_user)) -> list[dict]:
+    """The request's status timeline, oldest first."""
+    row = db.get_request(rid)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    if not user.is_admin and row.get("user_id") != user.id:
+        raise HTTPException(403, "That isn't your request.")
+    return db.request_events(rid)
 
 
 # --------------------------------------------------------------------------

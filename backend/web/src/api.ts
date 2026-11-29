@@ -2,8 +2,10 @@ import type {
   ActionResult,
   AppSettings,
   DiscoverCategories,
+  HistoryPage,
   Me,
   MusicRequest,
+  RequestEvent,
   SearchResult,
   ServiceLink,
   StatsOut,
@@ -90,6 +92,11 @@ export const api = {
   }) => req<MusicRequest>("/request", { method: "POST", body: JSON.stringify(body) }),
 
   requests: () => req<MusicRequest[]>("/requests"),
+
+  history: (params: { status?: string | null; q?: string | null; page?: number }) =>
+    req<HistoryPage>(`/requests/history${qs(params)}`),
+
+  requestEvents: (id: number) => req<RequestEvent[]>(`/requests/${id}/events`),
 
   deleteRequest: (id: number) =>
     req<ActionResult>(`/requests/${id}`, { method: "DELETE" }),

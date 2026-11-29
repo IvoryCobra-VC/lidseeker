@@ -38,6 +38,25 @@ export type MusicRequest = {
   createdAt: string;
   pipeline?: Pipeline | null;
   requestedBy?: string | null; // username; only sent to admins
+  // Batch grouping (whole artist / imported playlist). Ready/total include cleared rows.
+  batchId?: number | null;
+  batchTitle?: string | null;
+  batchKind?: string | null; // artist | playlist
+  batchReady?: number | null;
+  batchTotal?: number | null;
+  releaseForeignId?: string | null;
+  availableAt?: string | null;
+  failureReason?: string | null;
+  hidden?: boolean; // cleared from the list — History only
+};
+
+export type RequestEvent = { status: string; at: string; detail?: string | null };
+
+export type HistoryPage = {
+  items: MusicRequest[];
+  page: number;
+  pageSize: number;
+  total: number;
 };
 
 export type Me = { username: string; role: string };
@@ -72,4 +91,13 @@ export type StatsOut = {
   pending: number;
   downloading: number;
   failed: number;
+  // History (every request incl. cleared). Optional: older servers omit them.
+  allTime?: number;
+  successRate?: number | null; // 0..1
+  medianHoursToAvailable?: number | null;
+  p90HoursToAvailable?: number | null;
+  byMonth?: { month: string; requested: number; available: number; failed: number }[];
+  failureReasons?: { reason: string; n: number }[];
+  topArtists?: { artist: string; n: number }[];
+  byUser?: { username: string; requested: number; available: number; failed: number }[] | null;
 };

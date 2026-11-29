@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
@@ -45,6 +46,7 @@ import com.lidseeker.app.ui.login.LoginScreen
 import com.lidseeker.app.ui.requests.RequestsScreen
 import com.lidseeker.app.ui.search.SearchScreen
 import com.lidseeker.app.ui.settings.SettingsScreen
+import com.lidseeker.app.ui.stats.StatsScreen
 
 object Routes {
     const val LOGIN = "login"
@@ -52,6 +54,7 @@ object Routes {
     const val SEARCH = "search"
     const val REQUESTS = "requests"
     const val SETTINGS = "settings"
+    const val STATS = "stats"
     const val ARTIST = "artist/{foreignId}?name={name}"
     fun artist(foreignId: String, name: String) =
         "artist/$foreignId?name=${java.net.URLEncoder.encode(name, "UTF-8")}"
@@ -127,7 +130,13 @@ fun AppRoot() {
             }
         }
         composable(Routes.SETTINGS) {
-            SettingsScreen(onBack = { nav.popBackStack() })
+            SettingsScreen(
+                onBack = { nav.popBackStack() },
+                onOpenStats = { nav.navigate(Routes.STATS) },
+            )
+        }
+        composable(Routes.STATS) {
+            StatsScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.ARTIST) { entry ->
             ArtistDetailScreen(
@@ -166,6 +175,9 @@ private fun HomeScaffold(
                     actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
                 actions = {
+                    IconButton(onClick = { nav.navigate(Routes.STATS) }) {
+                        Icon(Icons.Filled.BarChart, contentDescription = "Stats")
+                    }
                     IconButton(onClick = { nav.navigate(Routes.SETTINGS) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Settings")
                     }

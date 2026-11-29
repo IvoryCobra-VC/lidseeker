@@ -133,7 +133,7 @@ class SettingsViewModel(private val repo: Repository) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenStats: () -> Unit = {}) {
     val vm: SettingsViewModel = viewModel(factory = repoFactory { SettingsViewModel(it) })
     LaunchedEffect(Unit) { vm.load() }
 
@@ -198,6 +198,21 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            }
+
+            // --- Stats ---
+            AppCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Request stats", style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Success rate, how long requests take, and why some fail.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                    )
+                    FilledTonalButton(onClick = onOpenStats) { Text("Open stats") }
+                }
             }
 
             // --- Change password ---

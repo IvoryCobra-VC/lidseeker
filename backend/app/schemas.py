@@ -63,6 +63,30 @@ class RequestOut(BaseModel):
     createdAt: str
     pipeline: Optional[Pipeline] = None
     requestedBy: Optional[str] = None   # username; only populated for admins
+    # Batch grouping (a whole artist / an imported playlist requested together).
+    # batchReady/batchTotal count the batch's rows including cleared ones.
+    batchId: Optional[int] = None
+    batchTitle: Optional[str] = None
+    batchKind: Optional[str] = None     # artist | playlist
+    batchReady: Optional[int] = None
+    batchTotal: Optional[int] = None
+    releaseForeignId: Optional[str] = None   # the chosen edition (release MBID)
+    availableAt: Optional[str] = None        # first time it became available
+    failureReason: Optional[str] = None      # short groupable reason when failed/error
+    hidden: bool = False                     # cleared from the list (history only)
+
+
+class RequestEvent(BaseModel):
+    status: str
+    at: str
+    detail: Optional[str] = None
+
+
+class HistoryPage(BaseModel):
+    items: list[RequestOut]
+    page: int
+    pageSize: int
+    total: int
 
 
 class Me(BaseModel):
@@ -120,9 +144,43 @@ class SettingsIn(BaseModel):
     quality: Literal["mp3", "flac"]
 
 
+class MonthStat(BaseModel):
+    month: str          # YYYY-MM
+    requested: int
+    available: int
+    failed: int
+
+
+class ReasonCount(BaseModel):
+    reason: str
+    n: int
+
+
+class ArtistCount(BaseModel):
+    artist: str
+    n: int
+
+
+class UserStat(BaseModel):
+    username: str
+    requested: int
+    available: int
+    failed: int
+
+
 class StatsOut(BaseModel):
+    # Current (visible, not cleared) requests by status.
     total: int
     available: int
     pending: int
     downloading: int
     failed: int
+    # History — every request ever, including cleared ones.
+    allTime: int = 0
+    successRate: Optional[float] = None          # available / (available + failed), 0..1
+    medianHoursToAvailable: Optional[float] = None
+    p90HoursToAvailable: Optional[float] = None
+    byMonth: list[MonthStat] = []                # last 12 months, oldest first
+    failureReasons: list[ReasonCount] = []
+    topArtists: list[ArtistCount] = []
+    byUser: Optional[list[UserStat]] = None      # admins only

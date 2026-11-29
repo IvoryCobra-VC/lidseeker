@@ -71,4 +71,14 @@ interface ApiService {
 
     @GET("api/stats")
     suspend fun stats(): StatsOut
+
+    @GET("api/requests/history")
+    suspend fun history(
+        @Query("status") status: String? = null,
+        @Query("q") q: String? = null,
+        @Query("page") page: Int = 1,
+    ): HistoryPage
+
+    @GET("api/requests/{id}/events")
+    suspend fun requestEvents(@Path("id") id: Int): List<RequestEvent>
 }

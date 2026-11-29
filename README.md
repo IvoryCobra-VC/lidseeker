@@ -211,6 +211,11 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
   Android app turns those into **filter chips** (All · In progress · Ready · Failed).
 - **Per-request "Search Now"**, **bulk-clear fulfilled requests**, and **graceful give-up** — a request
   that finds no source after a few search cycles is marked **Failed** with a one-tap **Retry**.
+- **History + stats** — every request keeps a status timeline (Requested 14:02 → Downloading 14:09 →
+  Available 14:31) shown in its expanded row. Clearing fulfilled requests only hides them: a **History**
+  tab lists everything you've asked for, and a **Stats** page shows success rate, typical time to
+  ready, requests per month, why requests failed and your most-requested artists (admins also get a
+  per-user breakdown).
 - **Push notifications** — optional [ntfy](https://ntfy.sh) push the moment an album is available. The
   Android app has a one-tap **Subscribe in ntfy** button (and **Copy topic**).
 
@@ -284,6 +289,20 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 ## Changelog
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
+
+### Unreleased
+- **Request history + stats** (web + Android) — each request records a status timeline, shown in the
+  expanded row; a new **History** tab includes cleared requests; a new **Stats** page (web `/stats`,
+  Android top bar / Settings) shows success rate, median / 90th-percentile time to available, requests
+  per month, failure reasons and top artists. `GET /api/stats` gains these fields (old ones unchanged)
+  and is now scoped to your own requests unless you're an admin; new `GET /api/requests/history` and
+  `GET /api/requests/{id}/events`.
+- **"Clear fulfilled" now hides instead of deleting**, so history and stats survive. Removing a single
+  request still deletes it.
+- **Grouped requests** — requests made together (a whole artist, a playlist) show under one collapsible
+  "Artist: X — 3/12 ready" header. Groundwork for upcoming bulk requests.
+- Existing databases migrate automatically; requests made before the upgrade get one history entry and
+  are left out of the timing stats.
 
 ### v0.5.1-beta
 Two community fixes — thank you!
