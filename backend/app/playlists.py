@@ -18,6 +18,7 @@ import logging
 import re
 import secrets
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -33,8 +34,33 @@ MAX_TRACKS = 500
 MAX_TEXT_CHARS = 200_000
 
 
+# User-facing messages for import problems, keyed by code. Clients only ever see
+# these fixed strings — never an exception's own text.
+MESSAGES = {
+    "unsupported_link": "That link isn't supported — paste a Spotify or ListenBrainz playlist "
+                        "link, or a list of \"Artist - Track\" lines.",
+    "csv_header": "That CSV needs a header row with an artist column and a track or album column.",
+    "spotify_auth": "Spotify rejected the configured client ID / secret.",
+    "spotify_off": "Spotify import isn't set up on this server "
+                   "(SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).",
+    "spotify_404": "Spotify couldn't find that link. Private playlists and Spotify-made "
+                   "(editorial / \"Made for you\") playlists can't be read by apps — copy it "
+                   "into your own public playlist first.",
+    "lb_404": "ListenBrainz couldn't find that playlist (is it public?).",
+    "empty": "Paste a playlist link or some \"Artist - Track\" lines.",
+    "too_long": "That's too much text — split it into smaller imports.",
+    "no_tracks": "Couldn't find any tracks in that.",
+}
+GENERIC_ERROR = "Import failed."
+
+
 class ImportSourceError(ValueError):
-    """A user-facing problem with the import source (bad link, private playlist…)."""
+    """A user-facing problem with the import source (bad link, private playlist…).
+    `code` is a key of MESSAGES."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(MESSAGES.get(code, GENERIC_ERROR))
+        self.code = code
 
 
 # --------------------------------------------------------------------------
@@ -86,6 +112,7 @@ _SPOTIFY_URI = re.compile(r"^spotify:(playlist|album|track):([A-Za-z0-9]{10,40})
 _LB_URL = re.compile(
     r"^https?://(?:www\.|beta\.)?listenbrainz\.org/playlist/([0-9a-f-]{36})", re.I
 )
+_SPOTIFY_ID = re.compile(r"[A-Za-z0-9]{10,40}")
 _MBID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 
@@ -101,10 +128,7 @@ def detect_source(text: str) -> dict:
         if m:
             return {"kind": "listenbrainz", "id": m.group(1).lower()}
         if re.match(r"^https?://", s, re.I):
-            raise ImportSourceError(
-                "That link isn't supported — paste a Spotify or ListenBrainz playlist "
-                "link, or a list of \"Artist - Track\" lines."
-            )
+            raise ImportSourceError("unsupported_link")
     if _csv_columns(s.split("\n", 1)[0]) is not None:
         return {"kind": "csv"}
     return {"kind": "text"}
@@ -115,8 +139,8 @@ def detect_source(text: str) -> dict:
 # --------------------------------------------------------------------------
 # "Artist - Title", with a hyphen / en dash / em dash surrounded by spaces (so
 # hyphenated names like "Jay-Z" stay whole). Also "Title by Artist".
-_DASH_SPLIT = re.compile(r"\s+[-–—]\s+")
-_BY_SPLIT = re.compile(r"^(.+?)\s+by\s+(.+)$", re.I)
+_WS = re.compile(r"\s+")
+_DASH_SPLIT = re.compile(r" [-\u2013\u2014] ")
 _LEADING_NUM = re.compile(r"^\s*(?:\d{1,4}[.)]\s*|[-*•]\s+)")
 
 
@@ -133,16 +157,17 @@ def parse_text(text: str) -> tuple[list[dict], list[str]]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        body = _LEADING_NUM.sub("", line).strip()
+        body = _WS.sub(" ", _LEADING_NUM.sub("", line)).strip()
         parts = _DASH_SPLIT.split(body, maxsplit=1)
         if len(parts) == 2:
             artist, title = _clean(parts[0]), _clean(parts[1])
         else:
-            m = _BY_SPLIT.match(body)
-            if not m:
+            # "Title by Artist" — split on the LAST " by " ("Stand by Me by Ben E. King").
+            at = body.lower().rfind(" by ")
+            if at <= 0:
                 junk.append(line)
                 continue
-            title, artist = _clean(m.group(1)), _clean(m.group(2))
+            title, artist = _clean(body[:at]), _clean(body[at + 4:])
         if not artist or not title:
             junk.append(line)
             continue
@@ -192,8 +217,7 @@ def parse_csv(text: str) -> tuple[list[dict], list[str]]:
     first = text.split("\n", 1)[0]
     cols = _csv_columns(first)
     if cols is None:
-        raise ImportSourceError("That CSV needs a header row with an artist column and a "
-                           "track or album column.")
+        raise ImportSourceError("csv_header")
     try:
         dialect = csv.Sniffer().sniff(first, delimiters=",\t;")
     except csv.Error:
@@ -250,7 +274,7 @@ async def _spotify_access_token(c: httpx.AsyncClient) -> str:
     r = await c.post(_SPOTIFY_TOKEN_URL, data={"grant_type": "client_credentials"},
                      headers={"Authorization": f"Basic {basic}"})
     if r.status_code in (400, 401):
-        raise ImportSourceError("Spotify rejected the configured client ID / secret.")
+        raise ImportSourceError("spotify_auth")
     r.raise_for_status()
     body = r.json()
     _spotify_token["token"] = body["access_token"]
@@ -284,8 +308,9 @@ async def fetch_spotify(kind: str, sid: str) -> tuple[str, list[dict], int]:
     """(title, items, total tracks in the source). Follows playlist pagination
     up to MAX_TRACKS."""
     if not spotify_enabled():
-        raise ImportSourceError("Spotify import isn't set up on this server "
-                           "(SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).")
+        raise ImportSourceError("spotify_off")
+    if kind not in ("playlist", "album", "track") or not _SPOTIFY_ID.fullmatch(sid or ""):
+        raise ImportSourceError("unsupported_link")
     async with _http() as c:
         token = await _spotify_access_token(c)
         h = {"Authorization": f"Bearer {token}"}
@@ -293,11 +318,7 @@ async def fetch_spotify(kind: str, sid: str) -> tuple[str, list[dict], int]:
         async def get(url: str, **params) -> dict:
             r = await c.get(url, headers=h, params=params or None)
             if r.status_code == 404:
-                raise ImportSourceError(
-                    "Spotify couldn't find that link. Private playlists and "
-                    "Spotify-made (editorial / \"Made for you\") playlists can't be "
-                    "read by apps — copy it into your own public playlist first."
-                )
+                raise ImportSourceError("spotify_404")
             r.raise_for_status()
             return r.json()
 
@@ -372,10 +393,13 @@ def parse_jspf(data: dict) -> tuple[str, list[dict]]:
 
 
 async def fetch_listenbrainz(mbid: str) -> tuple[str, list[dict], int]:
+    if not _MBID.fullmatch(mbid or ""):
+        raise ImportSourceError("unsupported_link")
+    mbid = str(uuid.UUID(mbid))
     async with _http(headers={"User-Agent": config.MUSICBRAINZ_USER_AGENT}) as c:
         r = await c.get(f"{_LB_API}/playlist/{mbid}")
         if r.status_code in (401, 403, 404):
-            raise ImportSourceError("ListenBrainz couldn't find that playlist (is it public?).")
+            raise ImportSourceError("lb_404")
         r.raise_for_status()
         title, items = parse_jspf(r.json())
     return title, items[:MAX_TRACKS], len(items)
@@ -388,9 +412,9 @@ async def parse_source(text: str) -> dict:
     """{"title", "source", "sourceUrl", "items", "junk", "totalTracks"}."""
     text = (text or "").strip()
     if not text:
-        raise ImportSourceError("Paste a playlist link or some \"Artist - Track\" lines.")
+        raise ImportSourceError("empty")
     if len(text) > MAX_TEXT_CHARS:
-        raise ImportSourceError("That's too much text — split it into smaller imports.")
+        raise ImportSourceError("too_long")
     src = detect_source(text)
     junk: list[str] = []
     url = None
@@ -407,7 +431,7 @@ async def parse_source(text: str) -> dict:
         items, junk = parse_text(text)
         title, total = "Pasted list", len(items)
     if not items and not junk:
-        raise ImportSourceError("Couldn't find any tracks in that.")
+        raise ImportSourceError("no_tracks")
     return {"title": title, "source": src["kind"], "sourceUrl": url,
             "items": items[:MAX_TRACKS], "junk": junk, "totalTracks": total}
 
@@ -688,7 +712,7 @@ async def _run(job: Job, text: str) -> None:
         }
         job.state = "done"
     except ImportSourceError as e:
-        job.state, job.error = "error", str(e)
+        job.state, job.error = "error", MESSAGES.get(e.code, GENERIC_ERROR)
     except asyncio.CancelledError:
         job.state, job.error = "error", "Import cancelled."
         raise

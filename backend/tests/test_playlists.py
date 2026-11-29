@@ -81,6 +81,18 @@ def test_parse_text_formats_and_junk():
         ("Blur", "Song 2"), ("Pulp", "Common People"), ("Oasis", "Wonderwall"),
     ]
     assert junk == ["just some junk", "- no artist"]
+    # "by" splits on the last occurrence; whitespace runs are collapsed (and stay fast).
+    items, _ = playlists.parse_text("Stand by Me by Ben E. King\nA" + " " * 50_000 + "- B")
+    assert [(i["artist"], i["title"]) for i in items] == [("Ben E. King", "Stand by Me"),
+                                                          ("A", "B")]
+
+
+def test_error_codes_map_to_fixed_messages():
+    e = playlists.ImportSourceError("lb_404")
+    assert str(e) == playlists.MESSAGES["lb_404"] and e.code == "lb_404"
+    assert str(playlists.ImportSourceError("nope")) == playlists.GENERIC_ERROR
+    with pytest.raises(playlists.ImportSourceError):
+        asyncio.run(playlists.fetch_listenbrainz("../../admin"))
 
 
 def test_parse_csv_exportify():
