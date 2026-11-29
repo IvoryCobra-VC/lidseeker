@@ -99,6 +99,17 @@ def normalize_artist(item: dict) -> dict:
     }
 
 
+def _secondary_names(raw) -> list[str]:
+    """Secondary release-group types (Compilation, Live, Remix, …) as plain
+    names. Lidarr's /album gives strings; tolerate {"name": …} objects too."""
+    out: list[str] = []
+    for t in raw or []:
+        name = t.get("name") if isinstance(t, dict) else t
+        if name:
+            out.append(str(name))
+    return out
+
+
 def normalize_album(item: dict) -> dict:
     artist = item.get("artist", {}) or {}
     # "In library" means we actually HAVE the album (its tracks are downloaded),
@@ -116,6 +127,7 @@ def normalize_album(item: dict) -> dict:
         "artist": artist.get("artistName"),
         "year": _year(item.get("releaseDate")),
         "albumType": item.get("albumType"),
+        "secondaryTypes": _secondary_names(item.get("secondaryTypes")),
         # No Lidarr image → Cover Art Archive by release-group MBID (= foreignAlbumId);
         # a 404 there still falls back to the app's placeholder.
         "imageUrl": _best_image(item.get("images", []), "album")
@@ -455,6 +467,8 @@ async def _metadata_artist_albums(foreign_artist_id: str) -> list[dict]:
             "artist": name,
             "year": _year(a.get("ReleaseDate") or a.get("releaseDate")),
             "albumType": atype,
+            "secondaryTypes": _secondary_names(
+                a.get("SecondaryTypes") or a.get("secondaryTypes")),
             # Per-album art isn't in the artist payload, but the foreignId is the
             # release-group MBID, so Cover Art Archive serves the cover directly.
             # Coil loads it; a 404 falls back to the placeholder.
@@ -699,6 +713,21 @@ async def set_artist_monitored(artist_id: int, monitored: bool = True) -> None:
         if artist.get("monitored") == monitored:
             return
         artist["monitored"] = monitored
+        r = await c.put(f"/artist/{artist_id}", json=artist)
+        r.raise_for_status()
+
+
+async def set_artist_monitor_new_items(artist_id: int, value: str = "all") -> None:
+    """Set an EXISTING artist's monitorNewItems (future releases). Only ever
+    called once the artist is in the library — the add itself always pins
+    "none" so adding an artist can't grab its back catalogue."""
+    async with _client() as c:
+        r = await c.get(f"/artist/{artist_id}")
+        r.raise_for_status()
+        artist = r.json()
+        if artist.get("monitorNewItems") == value:
+            return
+        artist["monitorNewItems"] = value
         r = await c.put(f"/artist/{artist_id}", json=artist)
         r.raise_for_status()
 

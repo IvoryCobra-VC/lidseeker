@@ -1,5 +1,7 @@
 package com.lidseeker.app.ui.detail
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -280,6 +282,20 @@ fun ArtistDetailScreen(
     LaunchedEffect(foreignId) { vm.load(foreignId) }
 
     val count = vm.selectedCount()
+    var showRequestAll by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    if (showRequestAll) {
+        RequestAllDialog(
+            artistId = foreignId,
+            artistName = artistName,
+            onDismiss = { showRequestAll = false },
+            onDone = { res ->
+                showRequestAll = false
+                res.message?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                vm.load(foreignId)   // refresh the Requested labels
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -302,6 +318,8 @@ fun ArtistDetailScreen(
                             Modifier.size(20.dp).padding(end = 12.dp), strokeWidth = 2.dp,
                         )
                         else -> {
+                            // Request a whole artist (scope + future releases dialog).
+                            TextButton(onClick = { showRequestAll = true }) { Text("All…") }
                             // All / None toggle.
                             TextButton(
                                 onClick = { vm.setAll(count == 0) },

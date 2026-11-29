@@ -63,6 +63,11 @@ class Repository(private val settings: Settings) {
         api.similarArtists(foreignId)
 
     suspend fun recommendations(): Recommendations = api.recommendations()
+    suspend fun requestAllPreview(foreignId: String, scope: String): RequestAllPreview =
+        api.requestAllPreview(foreignId, scope)
+
+    suspend fun requestAll(foreignId: String, scope: String, includeFuture: Boolean): RequestAllResult =
+        api.requestAll(foreignId, RequestAllBody(scope, includeFuture))
 
     suspend fun albumTracks(foreignId: String): List<Track> =
         api.albumTracks(foreignId)

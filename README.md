@@ -214,6 +214,10 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
   of the extra releases that appear (`AUTO_FIX_METADATA_PROFILE`, on by default).
 - **Choose the edition** — albums with several editions (original, deluxe, remaster, bonus tracks) ask
   which one to download, with the standard edition recommended; change it later from the request row.
+- **Request a whole artist** — **Request all…** on an artist page: pick studio albums, albums + EPs,
+  or everything, see how many would be requested (and how many you already have), and optionally
+  also get future releases. Each release becomes its own request, grouped under the artist's name;
+  more than 25 at once asks you to confirm twice.
 - **Live request pipeline** — every request shows a 5-stage tracker (requested → searching →
   downloading → importing → available) with a progress bar, pushed instantly via **Server-Sent Events**.
 - **Status at a glance** — the web UI shows a ready / downloading / pending / failed summary; the
@@ -319,6 +323,11 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   edition monitored automatically, but Lidarr may still match another release of it. Request rows show the edition, and unfinished ones get **Change edition**.
   New `GET /api/album/{id}/editions`, `POST /api/requests/{id}/edition`; `POST /api/request` accepts
   `releaseForeignId`; requests return `editionLabel`.
+- **Request a whole artist** (web + Android) — **Request all…** on the artist page with a scope
+  (studio albums / albums + EPs / everything), per-scope counts, an "Also get future releases" toggle
+  (off by default) and a second confirm above 25 releases. New `GET /api/artist/{id}/request-all/preview`
+  and `POST /api/artist/{id}/request-all`. The legacy `type: "artist"` request now fans out the same way
+  (scope everything, no future releases) instead of monitoring the whole artist in one go.
 - **Request history + stats** (web + Android) — each request records a status timeline, shown in the
   expanded row; a new **History** tab includes cleared requests; a new **Stats** page (web `/stats`,
   Android top bar / Settings) shows success rate, median / 90th-percentile time to available, requests
