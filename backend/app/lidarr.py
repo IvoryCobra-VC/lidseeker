@@ -7,6 +7,7 @@ album. Soularr's own cycle then searches slskd for monitored+missing albums.
 import asyncio
 import contextlib
 import time
+import uuid
 from collections import Counter
 from datetime import date
 from typing import Optional
@@ -445,9 +446,15 @@ def _coverart_url(release_group_mbid: Optional[str]) -> Optional[str]:
 
 
 async def _metadata_artist_albums(foreign_artist_id: str) -> list[dict]:
+    # The id comes from the client: only ever put a well-formed MBID (rebuilt
+    # from the parsed UUID) into the metadata-server URL.
+    try:
+        mbid = str(uuid.UUID(foreign_artist_id))
+    except (ValueError, TypeError, AttributeError):
+        return []
     try:
         async with httpx.AsyncClient(timeout=20.0) as c:
-            r = await c.get(f"{_METADATA_URL}/artist/{foreign_artist_id}")
+            r = await c.get(f"{_METADATA_URL}/artist/{mbid}")
             r.raise_for_status()
             data = r.json()
     except (httpx.HTTPError, ValueError):

@@ -47,6 +47,8 @@ LIB_ALBUMS = [
     _lib_album("single1", atype="Single"),
 ]
 
+META_ID = "0b2c2b5e-6a3d-4f1e-9c11-2f6a8d1e7c42"   # non-library artist (an MBID)
+
 META = {
     "artistname": "Meta Artist",
     "Albums": [
@@ -113,12 +115,19 @@ def test_scope_filtering_library_shape(tmp_path, monkeypatch):
 def test_scope_filtering_metadata_shape(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     _mock_lidarr(monkeypatch, library=False)
-    albums = asyncio.run(lidarr.artist_albums("ar-meta"))
+    albums = asyncio.run(lidarr.artist_albums(META_ID))
     assert next(a for a in albums if a["foreignId"] == "m-remix")["secondaryTypes"] == ["Remix"]
     assert _ids(albums, "studio") == ["m-studio"]
     assert _ids(albums, "albums_eps") == ["m-ep", "m-studio"]
     # everything = what the artist page lists (official Album/EP/Single).
     assert _ids(albums, "everything") == ["m-ep", "m-remix", "m-single", "m-sound", "m-studio"]
+
+
+def test_metadata_lookup_only_takes_an_mbid(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    calls = _mock_lidarr(monkeypatch, library=False)
+    assert asyncio.run(lidarr.artist_albums("../../evil?x=1")) == []
+    assert not any(path.startswith("/api/v0.4") for _m, path, _b in calls)
 
 
 def test_secondary_names_tolerates_objects():
@@ -206,7 +215,7 @@ def test_include_future_applied_after_albums_only(tmp_path, monkeypatch):
 
     async def _run():
         out = await main.request_all(
-            "ar-meta", RequestAllIn(scope="albums_eps", includeFuture=True), _User())
+            META_ID, RequestAllIn(scope="albums_eps", includeFuture=True), _User())
         assert ("future", 7, "all") not in order     # never during the request itself
         await _drain()
         return out
@@ -226,7 +235,7 @@ def test_include_future_skipped_when_no_album_reached_lidarr(tmp_path, monkeypat
     _stub_process(monkeypatch, order, artist_id=None)
 
     async def _run():
-        await main.request_all("ar-meta", RequestAllIn(scope="studio", includeFuture=True),
+        await main.request_all(META_ID, RequestAllIn(scope="studio", includeFuture=True),
                                _User())
         await _drain()
 
