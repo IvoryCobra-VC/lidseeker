@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (
-    __version__, auth, config, db, lidarr, notify, recommend, slskd, soularr_cfg, soularr_ctl,
+    __version__, auth, config, db, images, lidarr, notify, recommend, slskd, soularr_cfg,
+    soularr_ctl,
 )
 from .ratelimit import SlidingWindowLimiter, client_ip, login_limiter
 from .schemas import (
@@ -70,6 +71,7 @@ async def lifespan(_app: FastAPI):
         # Shutdown
         await lidarr.aclose()   # close the shared HTTP clients
         await recommend.aclose()
+        await images.aclose()
 
 
 app = FastAPI(title="lidseeker", version=__version__, lifespan=lifespan)
@@ -109,8 +111,21 @@ _CSP = (
 _NO_CSP_PATHS = ("/docs", "/redoc", "/openapi.json")
 
 
+def _public_base(request: Request) -> str:
+    """The base URL clients reach us on ("https://music.example.com"), so image
+    URLs in API responses are absolute. Behind a trusted reverse proxy, honour
+    its X-Forwarded-Proto/Host (cloudflared/nginx terminate TLS)."""
+    proto = request.url.scheme
+    host = request.headers.get("host") or request.url.netloc
+    if config.TRUST_PROXY:
+        proto = (request.headers.get("x-forwarded-proto") or proto).split(",")[0].strip()
+        host = (request.headers.get("x-forwarded-host") or host).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):
+    images.request_base.set(_public_base(request))
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -377,7 +392,17 @@ async def artist_albums(
     _user: auth.CurrentUser = Depends(auth.require_user),
 ) -> list[dict]:
     _check_rate(_rate_limit_search, request)
-    return await lidarr.artist_albums(foreign_id)
+    albums = await lidarr.artist_albums(foreign_id)
+    _warm_images(albums)
+    return albums
+
+
+def _warm_images(items: list[dict]) -> None:
+    """Start fetching these covers' thumbnails now, so the ones the client asks
+    for next (it loads ~6 at a time as it scrolls) are already on their way."""
+    task = asyncio.create_task(images.warm(i.get("imageUrl") for i in items))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 @app.get("/api/artist/{foreign_id}/similar", response_model=list[SearchResult])
@@ -1143,6 +1168,21 @@ async def search_request_now(
         log.warning("search-now (rid=%s) failed: %s", rid, e)
         raise HTTPException(503, "Couldn't start a search right now.") from e
     return {"ok": True, "message": "Searching now — this can take a minute."}
+
+
+# --------------------------------------------------------------------------
+# Image thumbnails (signed URLs from images.proxied — no auth header needed)
+# --------------------------------------------------------------------------
+@app.get("/api/img/{key}/{w}", include_in_schema=False)
+async def image_thumbnail(key: str, w: int) -> FileResponse:
+    """A cached thumbnail by key. Keys are only issued by the API (see
+    images.proxied), so this can never fetch a URL a client made up."""
+    path = await images.thumbnail_for_key(key, w)
+    if not path:
+        raise HTTPException(404, "Image unavailable")
+    # The key is the hash of the source URL, so the bytes never change.
+    return FileResponse(path, media_type="image/webp",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 # --------------------------------------------------------------------------

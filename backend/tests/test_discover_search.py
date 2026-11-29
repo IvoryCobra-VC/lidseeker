@@ -28,7 +28,7 @@ def test_year_drops_unknown_placeholder_dates():
 
 def test_normalize_album_falls_back_to_cover_art_archive_and_carries_artist():
     n = lidarr.normalize_album(_album("OK Computer", "Radiohead"))
-    assert n["imageUrl"] == "https://coverartarchive.org/release-group/rg-OK Computer/front-500"
+    assert n["imageUrl"] == "https://coverartarchive.org/release-group/rg-OK Computer/front-250"
     assert n["artistForeignId"] == "ar-Radiohead"
 
 

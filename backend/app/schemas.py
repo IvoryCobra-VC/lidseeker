@@ -1,7 +1,9 @@
 """Pydantic models for the lidseeker API."""
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
+
+from . import images
 
 
 class LoginIn(BaseModel):
@@ -13,7 +15,15 @@ class TokenOut(BaseModel):
     token: str
 
 
-class SearchResult(BaseModel):
+class _ProxiedImage(BaseModel):
+    """Serialises `imageUrl` as a small cached thumbnail (see app/images.py)."""
+
+    @field_serializer("imageUrl", check_fields=False)
+    def _thumb(self, v: Optional[str]) -> Optional[str]:
+        return images.proxied(v)
+
+
+class SearchResult(_ProxiedImage):
     type: Literal["artist", "album", "track"]
     foreignId: str                  # artist/album MBID, or recording MBID for tracks
     title: str                      # artist name, album title, or track title
@@ -88,7 +98,7 @@ class Pipeline(BaseModel):
     stuck: bool = False           # no source found for a long time — offer retry
 
 
-class RequestOut(BaseModel):
+class RequestOut(_ProxiedImage):
     id: int
     type: str
     foreignId: str

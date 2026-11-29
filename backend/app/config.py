@@ -134,6 +134,12 @@ LOGIN_RATE_LIMIT_WINDOW_SECONDS = int(
 # plain-HTTP LANs; turn on only when always served over HTTPS via a proxy.
 SECURITY_HSTS = _bool("SECURITY_HSTS", False)
 
+# --- Image thumbnails ---------------------------------------------------------
+# Album/artist art is fetched once, shrunk to a small WebP and cached on disk
+# next to the database (served from /api/img). Off = clients load originals.
+IMAGE_PROXY = _bool("IMAGE_PROXY", True)
+IMAGE_CACHE_MB = int(os.environ.get("IMAGE_CACHE_MB", "500"))
+
 # --- slskd (Soulseek daemon — for live download progress in the request pipeline) ---
 SLSKD_URL = os.environ.get("SLSKD_URL", "http://localhost:5030").rstrip("/")
 SLSKD_API_KEY = os.environ.get("SLSKD_API_KEY", "")

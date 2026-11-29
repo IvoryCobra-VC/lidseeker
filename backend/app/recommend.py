@@ -16,7 +16,7 @@ from typing import Optional
 
 import httpx
 
-from . import config, db, lidarr
+from . import config, db, images, lidarr
 
 log = logging.getLogger("lidseeker")
 
@@ -237,8 +237,7 @@ def pick_seeds(artists: list[dict], n: int = MAX_SEEDS) -> list[dict]:
 
 
 def artist_result(mbid: str, name: str, in_library: bool = False) -> dict:
-    """A SearchResult-shaped artist. No art: Lidarr artist images aren't
-    fetchable with the API key, so clients show their placeholder (as elsewhere)."""
+    """A SearchResult-shaped artist (imageUrl filled in later by _attach_images)."""
     return {
         "type": "artist", "foreignId": mbid, "title": name, "artist": None, "year": None,
         "albumType": None, "imageUrl": None, "inLibrary": in_library, "requested": False,
@@ -310,10 +309,42 @@ async def build() -> list[dict]:
         return seed.get("artistName") or "", similar
 
     results = await asyncio.gather(*(one(s) for s in seeds))
-    _items = aggregate(list(results), library_mbids)
+    items = aggregate(list(results), library_mbids)
+    await _attach_images([it["artist"] for it in items])
+    _items = items
     _built_at = datetime.now(timezone.utc).isoformat()
     log.info("recommendations: %d artists from %d seeds", len(_items), len(seeds))
+    # Pre-fetch the thumbnails so the For you list is instant on first open.
+    asyncio.create_task(images.warm(it["artist"].get("imageUrl") for it in _items))
     return _items
+
+
+async def _attach_images(artists: list[dict]) -> None:
+    """Fill imageUrl on SearchResult-shaped artists: from the Lidarr library
+    row when we have the artist, else the metadata server (cached)."""
+    if not artists:
+        return
+    try:
+        lib = {a.get("foreignArtistId"): a for a in await _library_cached()}
+    except httpx.HTTPError:
+        lib = {}
+    missing = []
+    for a in artists:
+        row = lib.get(a["foreignId"])
+        url = lidarr._best_image(row.get("images", []), "artist") if row else None
+        if url:
+            a["imageUrl"] = url
+        else:
+            missing.append(a["foreignId"])
+    if missing:
+        try:
+            found = await lidarr.artist_images(missing)
+        except Exception:  # noqa: BLE001 — pictures are best-effort
+            log.exception("recommendations: artist image lookup failed")
+            return
+        for a in artists:
+            if not a.get("imageUrl") and found.get(a["foreignId"]):
+                a["imageUrl"] = found[a["foreignId"]]
 
 
 def start_build() -> None:
@@ -371,4 +402,5 @@ async def similar_for_artist(mbid: str, limit: int = SIMILAR_LIMIT) -> list[dict
         out.append(artist_result(s["mbid"], s["name"], s["mbid"] in library))
         if len(out) >= limit:
             break
+    await _attach_images(out)
     return out

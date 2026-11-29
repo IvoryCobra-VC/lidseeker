@@ -64,6 +64,22 @@ CREATE INDEX IF NOT EXISTS idx_request_events_request ON request_events(request_
 
 -- Similar-artist lookups (ListenBrainz / Last.fm) per seed artist MBID, kept a
 -- week so recommendation rebuilds don't re-ask the upstream service.
+-- Artist photo URL per MusicBrainz artist id ('' = none found), from the
+-- Lidarr metadata server, so lists of non-library artists can show a picture.
+CREATE TABLE IF NOT EXISTS artist_image_cache (
+    mbid       TEXT PRIMARY KEY,
+    url        TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
+-- Source URL for each image thumbnail key the API has handed out
+-- (/api/img/<key>/<size> only ever fetches URLs registered here).
+CREATE TABLE IF NOT EXISTS image_sources (
+    key        TEXT PRIMARY KEY,
+    url        TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS similar_cache (
     mbid         TEXT PRIMARY KEY,
     payload_json TEXT NOT NULL,
@@ -752,3 +768,35 @@ def bump_token_version(user_id: int) -> None:
         c.execute(
             "UPDATE users SET token_version = token_version + 1 WHERE id=?", (user_id,)
         )
+
+
+def get_artist_image(mbid: str) -> tuple[str, str] | None:
+    """(url or '', fetched_at ISO) for a cached artist-photo lookup, or None."""
+    with _conn() as c:
+        row = c.execute(
+            "SELECT url, fetched_at FROM artist_image_cache WHERE mbid=?", (mbid,)
+        ).fetchone()
+    return (row["url"], row["fetched_at"]) if row else None
+
+
+def put_artist_image(mbid: str, url: str | None) -> None:
+    with _conn() as c:
+        c.execute(
+            "INSERT INTO artist_image_cache (mbid, url, fetched_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(mbid) DO UPDATE SET url=excluded.url, fetched_at=excluded.fetched_at",
+            (mbid, url or "", _now()),
+        )
+
+
+def put_image_source(key: str, url: str) -> None:
+    with _conn() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO image_sources (key, url, created_at) VALUES (?, ?, ?)",
+            (key, url, _now()),
+        )
+
+
+def get_image_source(key: str) -> str | None:
+    with _conn() as c:
+        row = c.execute("SELECT url FROM image_sources WHERE key=?", (key,)).fetchone()
+    return row["url"] if row else None
