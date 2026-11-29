@@ -59,6 +59,11 @@ class Repository(private val settings: Settings) {
     suspend fun artistAlbums(foreignId: String): List<SearchResult> =
         api.artistAlbums(foreignId)
 
+    suspend fun similarArtists(foreignId: String): List<SearchResult> =
+        api.similarArtists(foreignId)
+
+    suspend fun recommendations(): Recommendations = api.recommendations()
+
     suspend fun albumTracks(foreignId: String): List<Track> =
         api.albumTracks(foreignId)
 

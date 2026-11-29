@@ -80,6 +80,8 @@ what you enter as the **Server URL** in the app. For LAN-only use, the app accep
 | DELETE | `/api/requests/{id}` | remove + unmonitor |
 | POST | `/api/requests/{id}/retry` | un-stick a failed/stuck request |
 | GET | `/api/discover`, `/api/discover/categories` | unowned releases by your library artists |
+| GET | `/api/recommendations` | "For you" artists: `{enabled, building, items:[{artist, because, score}]}` |
+| GET | `/api/artist/{foreignId}/similar` | similar artists (ListenBrainz, cached 7 days) with `inLibrary` |
 | GET/PUT | `/api/settings` | quality (Soularr only) + ntfy info |
 | GET | `/api/services` | "Open in" links (from `SERVICE_LINKS`) |
 | POST | `/api/search-now` | force a search (alias: `/api/soularr/run`) |

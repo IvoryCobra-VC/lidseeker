@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams, Link } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import { api } from "../api";
 import type { SearchResult } from "../types";
 import { CoverArt } from "../components/MediaRow";
@@ -22,6 +22,22 @@ export function ArtistDetail() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
+  const [similar, setSimilar] = useState<SearchResult[]>([]);
+  const nav = useNavigate();
+
+  useEffect(() => {
+    let alive = true;
+    setSimilar([]);
+    setSelected(new Set()); // moving between artists via "Similar artists"
+    // Best-effort extra: a failure just hides the row.
+    api
+      .similarArtists(id)
+      .then((s) => alive && setSimilar(s))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [id]);
 
   useEffect(() => {
     let alive = true;
@@ -139,6 +155,28 @@ export function ArtistDetail() {
             })}
           </div>
         </>
+      )}
+
+      {similar.length > 0 && (
+        <section style={{ marginTop: 22 }}>
+          <h3 style={{ margin: "0 0 10px" }}>Similar artists</h3>
+          <div className="hscroll">
+            {similar.map((a) => (
+              <button
+                key={a.foreignId}
+                className="artistcard"
+                onClick={() => {
+                  window.scrollTo(0, 0);
+                  nav(`/artist/${encodeURIComponent(a.foreignId)}?name=${encodeURIComponent(a.title)}`);
+                }}
+              >
+                <CoverArt url={a.imageUrl} alt={a.title} size={72} />
+                <span className="name">{a.title}</span>
+                {a.inLibrary && <span className="muted" style={{ fontSize: 12 }}>In library</span>}
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
       {selected.size > 0 && (

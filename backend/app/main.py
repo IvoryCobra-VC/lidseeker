@@ -14,11 +14,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth, config, db, lidarr, notify, slskd, soularr_cfg, soularr_ctl
+from . import (
+    __version__, auth, config, db, lidarr, notify, recommend, slskd, soularr_cfg, soularr_ctl,
+)
 from .ratelimit import SlidingWindowLimiter, client_ip, login_limiter
 from .schemas import (
-    ActionResult, DiscoverCategories, HistoryPage, LoginIn, Me, PasswordChange, RequestEvent,
-    RequestIn, RequestOut, SearchResult, ServiceLink, Settings, SettingsIn, StatsOut, TokenOut,
+    ActionResult, DiscoverCategories, HistoryPage, LoginIn, Me, PasswordChange, Recommendations,
+    RequestEvent, RequestIn, RequestOut, SearchResult, ServiceLink, Settings, SettingsIn, StatsOut, TokenOut,
     Track, User, UserCreate,
 )
 
@@ -57,11 +59,13 @@ async def lifespan(_app: FastAPI):
     asyncio.create_task(_status_loop())
     asyncio.create_task(_reconcile_loop())   # keep pending requests monitored
     asyncio.create_task(lidarr.warm_discover())  # first Discover open is instant
+    asyncio.create_task(recommend.refresh_loop())  # "For you": build now, then daily
     try:
         yield
     finally:
         # Shutdown
-        await lidarr.aclose()   # close the shared HTTP client
+        await lidarr.aclose()   # close the shared HTTP clients
+        await recommend.aclose()
 
 
 app = FastAPI(title="lidseeker", version=__version__, lifespan=lifespan)
@@ -370,6 +374,18 @@ async def artist_albums(
     return await lidarr.artist_albums(foreign_id)
 
 
+@app.get("/api/artist/{foreign_id}/similar", response_model=list[SearchResult])
+async def similar_artists(
+    request: Request,
+    foreign_id: str,
+    _user: auth.CurrentUser = Depends(auth.require_user),
+) -> list[dict]:
+    """Artists similar to this one (ListenBrainz, cached a week), each flagged
+    inLibrary. Empty when recommendations are disabled or nothing is known."""
+    _check_rate(_rate_limit_search, request)
+    return await recommend.similar_for_artist(foreign_id)
+
+
 @app.get("/api/album/{foreign_id}/tracks", response_model=list[Track])
 async def album_tracks(
     request: Request,
@@ -653,6 +669,13 @@ async def discover(
     a `genre` or `decade` browses that category instead."""
     _check_rate(_rate_limit_discover, request)
     return await lidarr.discover(genre=genre, decade=decade)
+
+
+@app.get("/api/recommendations", response_model=Recommendations)
+async def recommendations(_user: auth.CurrentUser = Depends(auth.require_user)) -> dict:
+    """'Because you have X' artists, built in the background (startup + daily).
+    `building` is true while the first build runs; `items` is then empty."""
+    return recommend.recommendations()
 
 
 @app.get("/api/settings", response_model=Settings)
