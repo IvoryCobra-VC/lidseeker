@@ -19,8 +19,9 @@ from . import (
 )
 from .ratelimit import SlidingWindowLimiter, client_ip, login_limiter
 from .schemas import (
-    ActionResult, DiscoverCategories, HistoryPage, LoginIn, Me, PasswordChange, Recommendations,
-    RequestEvent, RequestIn, RequestOut, SearchResult, ServiceLink, Settings, SettingsIn, StatsOut, TokenOut,
+    ActionResult, DiscoverCategories, Edition, EditionIn, HistoryPage, LoginIn, Me, PasswordChange,
+    Recommendations, RequestEvent, RequestIn, RequestOut, SearchResult, ServiceLink, Settings,
+    SettingsIn, StatsOut, TokenOut,
     Track, User, UserCreate,
 )
 
@@ -222,7 +223,8 @@ async def _reconcile_loop() -> None:
                 if not (row["lidarr_album_id"] and row["lidarr_artist_id"]):
                     continue
                 await lidarr.ensure_album_monitored(
-                    row["lidarr_artist_id"], row["lidarr_album_id"]
+                    row["lidarr_artist_id"], row["lidarr_album_id"],
+                    release_foreign_id=row.get("release_foreign_id"),
                 )
         except Exception:  # noqa: BLE001 — never let the loop die
             log.exception("reconcile loop error")
@@ -397,13 +399,30 @@ async def album_tracks(
     return await lidarr.album_tracks(foreign_id)
 
 
+@app.get("/api/album/{foreign_id}/editions", response_model=list[Edition])
+async def album_editions(
+    request: Request,
+    foreign_id: str,
+    _user: auth.CurrentUser = Depends(auth.require_user),
+) -> list[dict]:
+    """The album's editions (releases grouped by track + disc count), the
+    recommended one first — for the edition picker before requesting."""
+    _check_rate(_rate_limit_tracklist, request)
+    return await lidarr.album_editions(foreign_id)
+
+
 # --------------------------------------------------------------------------
 # Requests
 # --------------------------------------------------------------------------
 async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
     try:
         if type == "album":
-            res = await lidarr.request_album(foreign_id)
+            row = db.get_request(req_id) or {}
+            chosen = row.get("release_foreign_id")
+            # No chosen edition (bulk rows, old clients) → request_album applies
+            # the recommended one itself.
+            res = await (lidarr.request_album(foreign_id, release_foreign_id=chosen)
+                         if chosen else lidarr.request_album(foreign_id))
             # If Lidarr never materialised the album under its artist (common for
             # Various Artists / compilation releases), there's nothing to monitor
             # or search — fail loudly so the request shows an error + Retry rather
@@ -425,6 +444,8 @@ async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
             lidarr_artist_id=res["lidarr_artist_id"],
             lidarr_album_id=res["lidarr_album_id"], status=status,
         )
+        if res.get("release_foreign_id"):
+            db.set_request_release(req_id, res["release_foreign_id"], res.get("release_label"))
     except Exception as e:  # noqa: BLE001 — surface failure on the request row
         log.exception("request %s failed", req_id)
         # Keep the title/art shown on the row — just flag the error + offer Retry.
@@ -518,6 +539,7 @@ async def create_request(
         artist=norm["artist"], image_url=norm["imageUrl"],
         lidarr_artist_id=None, lidarr_album_id=None, status="pending",
         user_id=user.id,
+        release_foreign_id=body.releaseForeignId if req_type == "album" else None,
     )
     background.add_task(_process_request, row["id"], req_type, foreign_id)
     return _to_out(row)
@@ -645,6 +667,61 @@ async def retry_request(
     return {"ok": True, "message": "Retrying — searching again now."}
 
 
+@app.post("/api/requests/{rid}/edition", response_model=ActionResult)
+async def change_edition(
+    rid: int, body: EditionIn, background: BackgroundTasks,
+    user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """Switch a not-yet-available album request to another edition (e.g. a
+    28-track deluxe stuck half-imported → the 14-track original), then search
+    again."""
+    row = db.get_request(rid)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    if not user.is_admin and row.get("user_id") != user.id:
+        raise HTTPException(403, "That isn't your request.")
+    if row["type"] != "album":
+        raise HTTPException(409, "Only album requests have editions.")
+    if row["status"] == "available":
+        raise HTTPException(409, "This album is already available.")
+    edition = await lidarr.edition_for_release(row["foreign_id"], body.releaseForeignId)
+    if not edition:
+        raise HTTPException(400, "That isn't one of this album's editions.")
+    label = edition["shortLabel"]
+
+    album_id = row["lidarr_album_id"]
+    if not album_id:
+        # Not in Lidarr yet: the add pipeline picks the edition up from the row.
+        db.set_request_release(rid, body.releaseForeignId, label)
+        if row["status"] in ("error", "failed"):
+            db.reset_search_attempts(rid)
+            db.update_status(rid, "pending")
+            background.add_task(_process_request, rid, row["type"], row["foreign_id"])
+        return {"ok": True, "message": f"Switched to the {label}."}
+
+    try:
+        if not await lidarr.set_album_release(album_id, body.releaseForeignId):
+            raise HTTPException(409, "Lidarr doesn't list that edition for this album yet.")
+        await lidarr.set_album_monitored([album_id], True)
+        if row["lidarr_artist_id"]:
+            await lidarr.set_artist_monitored(row["lidarr_artist_id"], True)
+        await lidarr.album_search([album_id])
+    except httpx.HTTPError as e:
+        log.warning("change_edition %s: Lidarr update failed: %s", rid, e)
+        raise HTTPException(503, "Couldn't reach Lidarr to change the edition.") from e
+    db.set_request_release(rid, body.releaseForeignId, label)
+    db.reset_search_attempts(rid)
+    soularr_cfg.clear_denylist_entry(album_id)
+    if row["status"] in ("error", "failed"):
+        db.update_status(rid, "pending")
+    if config.SOULARR_ENABLED:
+        try:
+            await soularr_ctl.trigger_run()
+        except Exception as e:  # noqa: BLE001 — the AlbumSearch above already ran
+            log.warning("change_edition %s: Soularr trigger failed: %s", rid, e)
+    return {"ok": True, "message": f"Switched to the {label} — searching again."}
+
+
 @app.get("/api/discover/categories", response_model=DiscoverCategories)
 async def discover_categories(
     request: Request,
@@ -768,6 +845,7 @@ def _to_out(row: dict, pipeline: dict | None = None, requested_by: str | None = 
         "batchReady": progress["available"] if progress else None,
         "batchTotal": progress["total"] if progress else None,
         "releaseForeignId": row.get("release_foreign_id"),
+        "editionLabel": row.get("release_label"),
         "availableAt": row.get("available_at"),
         "failureReason": row.get("failure_reason"),
         "hidden": bool(row.get("hidden")),

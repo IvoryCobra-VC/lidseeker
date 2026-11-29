@@ -4,6 +4,7 @@ import type { MusicRequest, RequestEvent, ServiceLink, StatsOut } from "../types
 import { MediaRow } from "../components/MediaRow";
 import { StatusChip } from "../components/StatusChip";
 import { Pipeline } from "../components/Pipeline";
+import { EditionPicker } from "../components/EditionPicker";
 import { EmptyState, Spinner } from "../components/States";
 import { groupRequests } from "./requestGroups";
 import { RequestHistory } from "./RequestHistory";
@@ -40,6 +41,7 @@ function ActiveRequests() {
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [clearing, setClearing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<MusicRequest | null>(null);
+  const [changing, setChanging] = useState<MusicRequest | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const first = useRef(true);
   const expandedRef = useRef<number | null>(null);
@@ -153,6 +155,18 @@ function ActiveRequests() {
     }
   };
 
+  const changeEdition = async (id: number, releaseForeignId?: string) => {
+    setChanging(null);
+    if (!releaseForeignId) return;
+    try {
+      const res = await api.changeEdition(id, releaseForeignId);
+      setActionMessage(res.message ?? "Edition changed.");
+    } catch (e: unknown) {
+      setActionMessage(`Couldn't change edition: ${errText(e, "try again")}`);
+    }
+    refresh();
+  };
+
   const clearAvailable = async () => {
     setClearing(true);
     try {
@@ -180,6 +194,7 @@ function ActiveRequests() {
     const subtitle = [
       req.artist,
       req.type === "artist" ? "Full discography" : null,
+      req.editionLabel,
       req.requestedBy ? `by ${req.requestedBy}` : null,
     ]
       .filter(Boolean)
@@ -203,6 +218,9 @@ function ActiveRequests() {
             onRetry={() => retry(req.id)}
             onSearchNow={() => searchNow(req.id)}
             onRemove={() => setConfirmRemove(req)}
+            onChangeEdition={
+              req.type === "album" && req.status !== "available" ? () => setChanging(req) : undefined
+            }
             events={events[req.id] ?? null}
           />
         )}
@@ -260,6 +278,18 @@ function ActiveRequests() {
           );
         })}
       </div>
+
+      {changing && (
+        <EditionPicker
+          foreignId={changing.foreignId}
+          title={[changing.title, changing.artist].filter(Boolean).join(" · ")}
+          current={changing.releaseForeignId}
+          autoSingle={false}
+          confirmLabel="Switch edition"
+          onPick={(rel) => changeEdition(changing.id, rel)}
+          onCancel={() => setChanging(null)}
+        />
+      )}
 
       {confirmRemove && (
         <div className="backdrop" onClick={() => setConfirmRemove(null)}>

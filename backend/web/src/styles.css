@@ -243,6 +243,13 @@ button { font-family: inherit; }
 }
 .dialog { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 18px; max-width: 360px; width: 100%; }
 .dialog h3 { margin: 0 0 8px; }
+.editions { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.edition { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.edition.on { border-color: var(--accent); background: var(--surface-2); }
+.edition input { margin-top: 3px; flex: none; }
+.edition .what { font-weight: 600; }
+.edition .why { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.edition .badge { font-size: 11px; font-weight: 600; color: var(--accent-bright); margin-left: 6px; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* ---------- Request timeline ---------- */

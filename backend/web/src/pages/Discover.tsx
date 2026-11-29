@@ -5,6 +5,7 @@ import type { DiscoverCategories, Recommendations, SearchResult } from "../types
 import { MediaRow } from "../components/MediaRow";
 import { RequestButton, type ReqState } from "../components/RequestButton";
 import { EmptyState, Spinner } from "../components/States";
+import { EditionPicker } from "../components/EditionPicker";
 
 export function Discover() {
   const nav = useNavigate();
@@ -22,6 +23,7 @@ export function Discover() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reqState, setReqState] = useState<Record<string, ReqState>>({});
+  const [picking, setPicking] = useState<SearchResult | null>(null);
 
   const filtered = genre !== null || decade !== null;
 
@@ -50,10 +52,16 @@ export function Discover() {
     };
   }, [genre, decade, forYou]);
 
-  const request = async (r: SearchResult) => {
+  // Choose the edition first (the picker skips itself when there's only one).
+  const startRequest = (r: SearchResult) => {
+    setReqState((s) => ({ ...s, [r.foreignId]: "loading" }));
+    setPicking(r);
+  };
+
+  const request = async (r: SearchResult, releaseForeignId?: string) => {
     setReqState((s) => ({ ...s, [r.foreignId]: "loading" }));
     try {
-      const res = await api.request({ type: "album", foreignId: r.foreignId });
+      const res = await api.request({ type: "album", foreignId: r.foreignId, releaseForeignId });
       setReqState((s) => ({ ...s, [r.foreignId]: res.status === "error" ? "error" : "done" }));
     } catch {
       setReqState((s) => ({ ...s, [r.foreignId]: "error" }));
@@ -121,13 +129,29 @@ export function Discover() {
                     inLibrary={false}
                     requested={a.requested}
                     state={reqState[a.foreignId] ?? "idle"}
-                    onClick={() => request(a)}
+                    onClick={() => startRequest(a)}
                   />
                 )
               }
             />
           ))}
         </div>
+      )}
+
+      {picking && (
+        <EditionPicker
+          foreignId={picking.foreignId}
+          title={[picking.title, picking.artist].filter(Boolean).join(" · ")}
+          onPick={(rel) => {
+            const r = picking;
+            setPicking(null);
+            request(r, rel);
+          }}
+          onCancel={() => {
+            setReqState((s) => ({ ...s, [picking.foreignId]: "idle" }));
+            setPicking(null);
+          }}
+        />
       )}
     </>
   );

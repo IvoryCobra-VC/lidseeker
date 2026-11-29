@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -67,6 +68,8 @@ import com.lidseeker.app.data.Repository
 import com.lidseeker.app.data.ServiceLink
 import com.lidseeker.app.data.StatsOut
 import com.lidseeker.app.ui.AppCard
+import com.lidseeker.app.ui.EditionPrompt
+import com.lidseeker.app.ui.EditionSheet
 import com.lidseeker.app.ui.FullScreenState
 import com.lidseeker.app.ui.LoadingState
 import com.lidseeker.app.ui.MediaRow
@@ -117,7 +120,52 @@ class RequestsViewModel(private val repo: Repository) : ViewModel() {
     var historyQuery by mutableStateOf("")
     private var historyPage = 1
 
+    // "Change edition" sheet for a not-yet-available album request.
+    var editionPrompt by mutableStateOf<EditionPrompt?>(null)
+        private set
+    private var editionRequestId: Int? = null
+
     fun consumeActionMessage() { actionMessage = null }
+
+    /** Load the album's editions and open the sheet with the current one ticked. */
+    fun openEditions(req: MusicRequest) {
+        viewModelScope.launch {
+            try {
+                val list = repo.albumEditions(req.foreignId)
+                if (list.isEmpty()) {
+                    actionMessage = "No other editions found for this album."
+                    return@launch
+                }
+                editionRequestId = req.id
+                editionPrompt = EditionPrompt(
+                    key = req.id.toString(),
+                    title = listOfNotNull(req.title, req.artist).joinToString(" · "),
+                    editions = list,
+                    current = req.releaseForeignId,
+                )
+            } catch (e: Exception) {
+                actionMessage = "Couldn't load editions: ${e.message ?: "try again"}"
+            }
+        }
+    }
+
+    fun dismissEditions() {
+        editionPrompt = null
+        editionRequestId = null
+    }
+
+    fun changeEdition(releaseForeignId: String) {
+        val id = editionRequestId ?: return
+        dismissEditions()
+        viewModelScope.launch {
+            actionMessage = try {
+                repo.changeEdition(id, releaseForeignId).message ?: "Edition changed."
+            } catch (e: Exception) {
+                "Couldn't change edition: ${e.message ?: "try again"}"
+            }
+            refresh()
+        }
+    }
 
     fun toggleBatch(id: Int) {
         expandedBatches = if (id in expandedBatches) expandedBatches - id else expandedBatches + id
@@ -266,6 +314,15 @@ fun RequestsScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    vm.editionPrompt?.let { prompt ->
+        EditionSheet(
+            prompt = prompt,
+            confirmLabel = "Switch edition",
+            onPick = vm::changeEdition,
+            onDismiss = vm::dismissEditions,
+        )
+    }
+
     Box(modifier) {
         Column(Modifier.fillMaxSize()) {
             SingleChoiceSegmentedButtonRow(
@@ -371,6 +428,9 @@ private fun ActiveRow(vm: RequestsViewModel, req: MusicRequest, modifier: Modifi
         retrying = vm.retryingId == req.id,
         onRetry = { vm.retry(req.id) },
         onRemove = { vm.remove(req.id) },
+        onChangeEdition = if (req.type == "album" && req.status != "available") {
+            { vm.openEditions(req) }
+        } else null,
         events = vm.events[req.id],
         onExpand = { vm.loadEvents(req.id) },
         modifier = modifier,
@@ -539,6 +599,7 @@ private fun RequestRow(
     events: List<RequestEvent>?,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
+    onChangeEdition: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -575,6 +636,7 @@ private fun RequestRow(
                 subtitle = listOfNotNull(
                     req.artist,
                     if (req.type == "artist") "Full discography" else null,
+                    req.editionLabel,
                 ).joinToString(" · "),
                 onClick = {
                     expanded = !expanded
@@ -596,6 +658,20 @@ private fun RequestRow(
                             showTimeline = true,
                             events = events,
                         )
+                    }
+                    onChangeEdition?.let {
+                        TextButton(
+                            onClick = it,
+                            modifier = Modifier.padding(start = 8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Album,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Change edition")
+                        }
                     }
                     TextButton(
                         onClick = { confirmRemove = true },

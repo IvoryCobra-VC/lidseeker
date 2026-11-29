@@ -771,12 +771,14 @@ async def _monitor_album(artist_id: int, album_id: int) -> bool:
     return bool(album.get("monitored") and tracks > 0)
 
 
-async def ensure_album_monitored(artist_id: int, album_id: int) -> bool:
+async def ensure_album_monitored(artist_id: int, album_id: int,
+                                 release_foreign_id: Optional[str] = None) -> bool:
     """Re-assert monitoring for one requested album if Lidarr's scheduled
     'refresh all' has reverted it. Cheap no-op when it's already correctly set
     up (monitored, track list present, artist on) or already downloading — only
     re-runs the full monitor sequence when a revert is detected. Called on a
-    loop until the request is satisfied."""
+    loop until the request is satisfied. With `release_foreign_id` (the chosen
+    edition) it also re-pins that release if a refresh switched it back."""
     try:
         album = await _get_album(album_id)
     except httpx.HTTPError:
@@ -784,6 +786,11 @@ async def ensure_album_monitored(artist_id: int, album_id: int) -> bool:
     stats = album.get("statistics") or {}
     tracks = stats.get("trackCount") or 0
     files = stats.get("trackFileCount") or 0
+    if release_foreign_id and not _release_applied(album, release_foreign_id):
+        try:
+            await set_album_release(album_id, release_foreign_id)
+        except httpx.HTTPError:
+            return False
     # Already downloading/done, or correctly wanted with its tracks → leave it.
     if files > 0:
         return True
@@ -799,7 +806,10 @@ async def ensure_album_monitored(artist_id: int, album_id: int) -> bool:
     # Reverted (un-monitored, tracks purged, or artist flipped off).
     # Re-apply: ensure the artist is ON, then monitor just this one album.
     await set_artist_monitored(artist_id, True)
-    return await _monitor_album(artist_id, album_id)
+    ok = await _monitor_album(artist_id, album_id)
+    if release_foreign_id:
+        await set_album_release(album_id, release_foreign_id)
+    return ok
 
 
 # --------------------------------------------------------------------------
@@ -1027,11 +1037,252 @@ def _missing_reason(profile_blocked: bool, album_type: Optional[str],
 
 
 # --------------------------------------------------------------------------
+# Editions (which release of an album to download)
+# --------------------------------------------------------------------------
+# A release group (album) has many releases — Rubber Soul has 119, with 14, 15,
+# 26 and 28 tracks. Lidarr downloads whichever release is monitored, so a
+# request can end up chasing a 28-track deluxe the user never wanted. Releases
+# are grouped into "editions" by (trackCount, mediumCount) so the picker shows a
+# handful of human choices instead of 119 pressings.
+_EDITIONS_CACHE_MAX = 512
+_editions_cache: dict[str, tuple[list[dict], dict[str, str]]] = {}
+_MAX_FORMATS = 3
+_MAX_COUNTRIES = 4
+# Words in release titles / disambiguation worth surfacing as a hint.
+_EDITION_HINTS = (
+    ("super deluxe", "Super Deluxe"), ("deluxe", "Deluxe"), ("remaster", "Remaster"),
+    ("anniversary", "Anniversary"), ("expanded", "Expanded"), ("bonus", "Bonus tracks"),
+    ("mono", "Mono"), ("live", "Live"), ("demo", "Demos"),
+)
+
+
+def _norm_format(fmt: Optional[str]) -> list[str]:
+    """Lidarr formats look like 'CD', '12" Vinyl', 'Digital Media', '2xCD' or
+    'CD, DVD'. Reduce each medium to a short readable name."""
+    import re
+    out: list[str] = []
+    for part in (fmt or "").split(","):
+        part = re.sub(r"^\s*\d+\s*x\s*", "", part).strip()
+        if not part:
+            continue
+        low = part.lower()
+        if "vinyl" in low:
+            name = "Vinyl"
+        elif "digital" in low:
+            name = "Digital"
+        elif "cd" in low.split() or low.endswith("cd"):
+            name = "CD"
+        elif "cassette" in low:
+            name = "Cassette"
+        else:
+            name = part
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _release_date_key(rel: dict) -> str:
+    d = rel.get("releaseDate") or ""
+    return d[:10] if _year(d) else "9999"
+
+
+def _edition_hint(rels: list[dict]) -> Optional[str]:
+    text = " ".join(
+        f"{r.get('title') or ''} {r.get('disambiguation') or ''}" for r in rels
+    ).lower()
+    hits: list[str] = []
+    for word, label in _EDITION_HINTS:
+        if word in text and not any(word in h.lower() for h in hits):
+            hits.append(label)
+        if len(hits) >= 2:
+            break
+    if hits:
+        return ", ".join(hits)
+    # No keyword: show a disambiguation shared by most of the group (e.g. "UK
+    # mono"), but not one-off pressing notes.
+    dis = Counter((r.get("disambiguation") or "").strip() for r in rels)
+    dis.pop("", None)
+    if dis:
+        top, n = dis.most_common(1)[0]
+        if n * 2 >= len(rels):
+            return top if len(top) <= 40 else top[:39].rstrip() + "…"
+    return None
+
+
+def edition_label(e: dict) -> str:
+    """'14 tracks · CD, Vinyl · 1965', '28 tracks · 2 discs · CD · 2009 · Remaster'."""
+    parts = [f"{e['trackCount']} track{'s' if e['trackCount'] != 1 else ''}"]
+    if (e.get("mediumCount") or 1) > 1:
+        parts.append(f"{e['mediumCount']} discs")
+    if e.get("formats"):
+        parts.append(", ".join(e["formats"]))
+    if e.get("year"):
+        parts.append(str(e["year"]))
+    if e.get("hint"):
+        parts.append(e["hint"])
+    return " · ".join(parts)
+
+
+def edition_short_label(e: dict) -> str:
+    """For a request row: '14-track edition' / '28-track edition (Remaster)'."""
+    base = f"{e['trackCount']}-track edition"
+    return f"{base} ({e['hint']})" if e.get("hint") else base
+
+
+def group_editions(releases: list[dict]) -> tuple[list[dict], dict[str, str]]:
+    """Group an album's releases into editions. Returns (editions, {releaseId:
+    edition key}). Bootlegs/promos are ignored when any Official release exists.
+
+    `recommended` marks the "standard edition": the most common track count
+    among (official) releases, ties going to the earliest — and of those, the
+    group holding the earliest release."""
+    rels = [r for r in releases or [] if r.get("foreignReleaseId")]
+    official = [r for r in rels if (r.get("status") or "").lower() == "official"]
+    pool = official or rels
+    if not pool:
+        return [], {}
+
+    groups: dict[str, list[dict]] = {}
+    for r in sorted(pool, key=_release_date_key):
+        key = f"{r.get('trackCount') or 0}x{r.get('mediumCount') or 1}"
+        groups.setdefault(key, []).append(r)
+
+    counts = Counter(r.get("trackCount") or 0 for r in pool)
+    first_seen = {}
+    for r in sorted(pool, key=_release_date_key):
+        first_seen.setdefault(r.get("trackCount") or 0, _release_date_key(r))
+    top_tc = min(counts, key=lambda tc: (-counts[tc], first_seen[tc]))
+    rec_rel = min((r for r in pool if (r.get("trackCount") or 0) == top_tc),
+                  key=_release_date_key)
+    rec_key = f"{rec_rel.get('trackCount') or 0}x{rec_rel.get('mediumCount') or 1}"
+
+    editions: list[dict] = []
+    index: dict[str, str] = {}
+    for key, members in groups.items():
+        fmt_counts: Counter = Counter()
+        country_counts: Counter = Counter()
+        for r in members:
+            index[r["foreignReleaseId"]] = key
+            fmt_counts.update(_norm_format(r.get("format")))
+            country_counts.update(c for c in (r.get("country") or []) if c)
+        rep = members[0]   # members are date-sorted → earliest release
+        years = [y for y in (_year(r.get("releaseDate")) for r in members) if y]
+        e = {
+            "key": key,
+            "trackCount": rep.get("trackCount") or 0,
+            "mediumCount": rep.get("mediumCount") or 1,
+            "formats": [f for f, _ in fmt_counts.most_common(_MAX_FORMATS)],
+            "countries": [c for c, _ in country_counts.most_common(_MAX_COUNTRIES)],
+            "year": min(years) if years else None,
+            "releaseCount": len(members),
+            "representativeReleaseId": rep["foreignReleaseId"],
+            "recommended": key == rec_key,
+            "hint": _edition_hint(members),
+        }
+        e["label"] = edition_label(e)
+        e["shortLabel"] = edition_short_label(e)
+        editions.append(e)
+    editions.sort(key=lambda e: (not e["recommended"], e["trackCount"], e["mediumCount"]))
+    return editions, index
+
+
+async def album_editions(foreign_album_id: str, info: Optional[dict] = None) -> list[dict]:
+    """Editions of an album (release-group MBID), from Lidarr's lookup — works
+    before the album is in the library. Cached for the process life."""
+    return (await _editions_with_index(foreign_album_id, info))[0]
+
+
+async def _editions_with_index(foreign_album_id: str,
+                               info: Optional[dict] = None) -> tuple[list[dict], dict[str, str]]:
+    hit = _editions_cache.get(foreign_album_id)
+    if hit is not None:
+        return hit
+    if info is None:
+        info = await lookup_album_by_id(foreign_album_id)
+    if not info:
+        return [], {}
+    result = group_editions(info.get("releases") or [])
+    if not result[0]:
+        return result   # don't cache an empty answer (lookup may have been partial)
+    if len(_editions_cache) >= _EDITIONS_CACHE_MAX:
+        del _editions_cache[next(iter(_editions_cache))]
+    _editions_cache[foreign_album_id] = result
+    return result
+
+
+async def edition_for_release(foreign_album_id: str, release_foreign_id: str,
+                              info: Optional[dict] = None) -> Optional[dict]:
+    """The edition a release belongs to, or None if it isn't one of the album's."""
+    editions, index = await _editions_with_index(foreign_album_id, info)
+    key = index.get(release_foreign_id)
+    return next((e for e in editions if e["key"] == key), None) if key else None
+
+
+def _release_applied(album: dict, release_foreign_id: str) -> bool:
+    """True when exactly the chosen release is monitored and Lidarr won't switch."""
+    monitored = [r.get("foreignReleaseId") for r in album.get("releases") or []
+                 if r.get("monitored")]
+    return monitored == [release_foreign_id] and album.get("anyReleaseOk") is False
+
+
+async def set_album_release(album_id: int, release_foreign_id: str) -> bool:
+    """Make `release_foreign_id` the album's one monitored release and stop
+    Lidarr auto-switching (anyReleaseOk=false). Full-object PUT /album/{id}.
+    Returns False when the release isn't on the library album."""
+    async with _client() as c:
+        r = await c.get(f"/album/{album_id}")   # fresh, not the 3s cache
+        r.raise_for_status()
+        album = r.json()
+        releases = album.get("releases") or []
+        if not any(x.get("foreignReleaseId") == release_foreign_id for x in releases):
+            return False
+        if _release_applied(album, release_foreign_id):
+            return True
+        for x in releases:
+            x["monitored"] = x.get("foreignReleaseId") == release_foreign_id
+        album["anyReleaseOk"] = False
+        r = await c.put(f"/album/{album_id}", json=album)
+        r.raise_for_status()
+    _album_cache.pop(album_id, None)
+    return True
+
+
+async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
+                         release_foreign_id: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Pin the chosen edition, or the recommended one when none was chosen (bulk
+    requests, old clients). An album with a single edition is left on Lidarr's
+    defaults. Returns (release id applied, short label) or (None, None)."""
+    editions, _ = await _editions_with_index(foreign_album_id, info)
+    if release_foreign_id:
+        chosen = await edition_for_release(foreign_album_id, release_foreign_id, info)
+        target = release_foreign_id
+    else:
+        if len(editions) <= 1:
+            return None, None
+        chosen = next((e for e in editions if e["recommended"]), editions[0])
+        target = chosen["representativeReleaseId"]
+    try:
+        if not await set_album_release(album_id, target):
+            return None, None
+    except httpx.HTTPError:
+        # Never fail a request over the edition pin; the reconcile loop
+        # re-asserts a chosen edition later.
+        return (release_foreign_id, chosen["shortLabel"] if chosen else None) \
+            if release_foreign_id else (None, None)
+    return target, (chosen["shortLabel"] if chosen else None)
+
+
+# --------------------------------------------------------------------------
 # Request orchestration
 # --------------------------------------------------------------------------
-async def request_album(foreign_album_id: str) -> dict:
+async def request_album(foreign_album_id: str,
+                        release_foreign_id: Optional[str] = None) -> dict:
     """Ensure the album's artist exists, monitor the album, trigger search.
-    Returns {lidarr_artist_id, lidarr_album_id, title, artist, imageUrl}.
+    Returns {lidarr_artist_id, lidarr_album_id, title, artist, imageUrl,
+    release_foreign_id, release_label}.
+
+    `release_foreign_id` pins the edition to download; without one the
+    recommended edition is applied (unless the album has only one edition).
 
     Never touches albums other than the one requested — safe for artists with
     a large or carefully curated discography."""
@@ -1080,12 +1331,17 @@ async def request_album(foreign_album_id: str) -> dict:
             album = await _wait_for_album(artist_id, foreign_album_id)
 
         album_id = album["id"] if album else None
+        applied_release = release_label = None
         if album_id:
             if not await _monitor_album(artist_id, album_id):
                 raise RuntimeError(
                     "Couldn't get Lidarr to monitor this album (its tracks never "
                     "loaded). Tap Retry to try again."
                 )
+            # Pin the edition BEFORE searching so the first grab targets it.
+            applied_release, release_label = await _apply_edition(
+                foreign_album_id, album_id, info, release_foreign_id
+            )
             if config.TRIGGER_ALBUM_SEARCH:
                 await album_search([album_id])
 
@@ -1095,6 +1351,8 @@ async def request_album(foreign_album_id: str) -> dict:
         "title": info.get("title"),
         "artist": artist.get("artistName"),
         "imageUrl": _best_image(info.get("images", []), "album"),
+        "release_foreign_id": applied_release,
+        "release_label": release_label,
     }
     if not album_id:
         result["missing_reason"] = _missing_reason(profile_blocked, album_type,

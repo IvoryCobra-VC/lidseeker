@@ -37,6 +37,8 @@ import com.lidseeker.app.data.Repository
 import com.lidseeker.app.data.SearchResult
 import com.lidseeker.app.data.Track
 import com.lidseeker.app.ui.AppCard
+import com.lidseeker.app.ui.EditionChooser
+import com.lidseeker.app.ui.EditionSheet
 import com.lidseeker.app.ui.ExpandableAlbumCard
 import com.lidseeker.app.ui.FullScreenState
 import com.lidseeker.app.ui.LoadingState
@@ -59,6 +61,9 @@ class SearchViewModel(private val repo: Repository) : ViewModel() {
 
     // foreignId -> "loading" | "done" | "error"
     val requestState = mutableStateMapOf<String, String>()
+
+    // Edition picker shown before requesting an album with several editions.
+    val editions = EditionChooser(viewModelScope) { repo.albumEditions(it) }
 
     fun selectType(t: String) {
         if (t == type) return
@@ -85,13 +90,31 @@ class SearchViewModel(private val repo: Repository) : ViewModel() {
 
     suspend fun albumTracks(foreignId: String): List<Track> = repo.albumTracks(foreignId)
 
+    /** Request button: choose the edition first (skipped when there's only one). */
     fun request(r: SearchResult) {
+        val albumId = if (r.type == "track") r.albumForeignId else r.foreignId
+        if (albumId == null) return submit(r, null)
+        requestState[r.foreignId] = "loading"
+        editions.start(
+            key = r.foreignId,
+            albumForeignId = albumId,
+            title = listOfNotNull(if (r.type == "track") r.albumTitle else r.title, r.artist)
+                .joinToString(" · "),
+        ) { release -> submit(r, release) }
+    }
+
+    fun cancelEdition() {
+        editions.dismiss()?.let { requestState.remove(it) }
+    }
+
+    private fun submit(r: SearchResult, releaseForeignId: String?) {
         requestState[r.foreignId] = "loading"
         viewModelScope.launch {
             try {
                 // A song request adds its parent album (the proven pipeline).
                 val res: MusicRequest = repo.request(
                     r.type, r.foreignId, albumForeignId = r.albumForeignId,
+                    releaseForeignId = releaseForeignId,
                 )
                 requestState[r.foreignId] = if (res.status == "error") "error" else "done"
             } catch (e: Exception) {
@@ -116,6 +139,10 @@ fun SearchScreen(
 ) {
     val vm: SearchViewModel = viewModel(factory = repoFactory { SearchViewModel(it) })
     val keyboard = LocalSoftwareKeyboardController.current
+
+    vm.editions.prompt?.let { prompt ->
+        EditionSheet(prompt = prompt, onPick = vm.editions::pick, onDismiss = vm::cancelEdition)
+    }
 
     Column(modifier.fillMaxSize()) {
         val tabIndex = when (vm.type) { "album" -> 0; "artist" -> 1; else -> 2 }

@@ -71,8 +71,19 @@ class Repository(private val settings: Settings) {
         type: String,
         foreignId: String,
         albumForeignId: String? = null,
+        releaseForeignId: String? = null,
     ): MusicRequest =
-        api.request(RequestBody(type, foreignId, albumForeignId = albumForeignId))
+        api.request(
+            RequestBody(type, foreignId, albumForeignId = albumForeignId,
+                releaseForeignId = releaseForeignId),
+        )
+
+    /** An album's editions, the recommended one first. */
+    suspend fun albumEditions(foreignId: String): List<Edition> = api.albumEditions(foreignId)
+
+    /** Switch a not-yet-available request to another edition and search again. */
+    suspend fun changeEdition(id: Int, releaseForeignId: String): ActionResult =
+        api.changeEdition(id, EditionBody(releaseForeignId))
 
     suspend fun requests(): List<MusicRequest> = api.requests()
 

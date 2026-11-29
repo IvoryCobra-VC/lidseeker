@@ -33,7 +33,29 @@ data class RequestBody(
     // Track-only: the album a song request should add.
     val albumForeignId: String? = null,
     val mode: String? = null,    // reserved for the single-track path
+    // The edition (release MBID) to download; null → the server's recommended one.
+    val releaseForeignId: String? = null,
 )
+
+/** One edition of an album: its releases grouped by track + disc count. */
+@Serializable
+data class Edition(
+    val key: String,
+    val trackCount: Int,
+    val mediumCount: Int = 1,
+    val formats: List<String> = emptyList(),
+    val countries: List<String> = emptyList(),
+    val year: Int? = null,
+    val releaseCount: Int = 1,
+    val representativeReleaseId: String,
+    val recommended: Boolean = false,
+    val hint: String? = null,
+    val label: String,                 // "14 tracks · CD, Vinyl · 1965"
+    val shortLabel: String = "",       // "14-track edition"
+)
+
+@Serializable
+data class EditionBody(val releaseForeignId: String)
 
 @Serializable
 data class Pipeline(
@@ -67,6 +89,7 @@ data class MusicRequest(
     val batchReady: Int? = null,
     val batchTotal: Int? = null,
     val releaseForeignId: String? = null,
+    val editionLabel: String? = null,      // "14-track edition"
     val availableAt: String? = null,
     val failureReason: String? = null,
     val hidden: Boolean = false,           // cleared from the list — History only
