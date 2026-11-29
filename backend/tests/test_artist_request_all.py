@@ -297,3 +297,33 @@ def test_endpoints_require_auth(tmp_path, monkeypatch):
                       headers=hdr).status_code == 422
     assert client.post("/api/artist/ar-lib/request-all", json={"scope": "nope"},
                        headers=hdr).status_code == 422
+
+
+def test_library_artist_gets_metadata_releases_its_profile_hides(tmp_path, monkeypatch):
+    """A library artist on an Album-only metadata profile: Lidarr lists only
+    the album, so the metadata server's EP/single/etc. are merged in (without
+    duplicating what Lidarr already lists) for the artist page + Request all."""
+    _setup(tmp_path, monkeypatch)
+    lib = [_lib_album("m-studio", files=10)]   # same id as META's studio album
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.lidarr.audio":
+            return httpx.Response(200, json=META)
+        if request.url.path.endswith("/artist"):
+            return httpx.Response(200, json=[{"id": 7, "foreignArtistId": META_ID}])
+        if request.url.path.endswith("/album"):
+            return httpx.Response(200, json=lib)
+        return httpx.Response(404, json={})
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(lidarr, "_shared_client",
+                        real(transport=transport, base_url="http://lidarr.test/api/v1"))
+    monkeypatch.setattr(lidarr.httpx, "AsyncClient",
+                        lambda *a, **kw: real(*a, transport=transport, **kw))
+    albums = asyncio.run(lidarr.artist_albums(META_ID))
+    ids = [a["foreignId"] for a in albums]
+    assert ids.count("m-studio") == 1
+    assert next(a for a in albums if a["foreignId"] == "m-studio")["inLibrary"] is True
+    assert _ids(albums, "albums_eps") == ["m-ep", "m-studio"]
+    assert _ids(albums, "everything") == ["m-ep", "m-remix", "m-single", "m-sound", "m-studio"]

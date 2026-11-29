@@ -271,8 +271,11 @@ def _pick_release_group(rec: dict) -> Optional[dict]:
         primary = rg.get("primary-type") or ""
         secondary = rg.get("secondary-types") or []
         rank = _RG_TYPE_RANK.get(primary, 9)
-        # Penalise compilations/live/soundtracks so the canonical album wins.
+        # Penalise compilations/live/soundtracks so the canonical album wins,
+        # and bootleg/promo pressings harder still.
         penalty = 0 if not secondary else 5
+        if rel.get("status") not in (None, "Official"):
+            penalty += 10
         rg_date = rel.get("date") or rg.get("first-release-date") or "9999"
         key = (rank + penalty, rg_date)
         if best_key is None or key < best_key:
@@ -281,6 +284,7 @@ def _pick_release_group(rec: dict) -> Optional[dict]:
                 "title": rg.get("title") or rel.get("title"),
                 "primary": primary,
                 "date": rg_date,
+                "rank": key,
             }
     return best
 
@@ -292,14 +296,21 @@ async def search_tracks(term: str, limit: int = 25) -> list[dict]:
     try:
         async with httpx.AsyncClient(timeout=20.0, headers=_MB_HEADERS) as c:
             r = await c.get(f"{_MB_URL}/recording", params=params)
+            if r.status_code == 503:
+                # MusicBrainz rate limit — back off once rather than report
+                # "no match" for a song that exists.
+                await asyncio.sleep(1.5)
+                r = await c.get(f"{_MB_URL}/recording", params=params)
             r.raise_for_status()
             data = r.json()
     except (httpx.HTTPError, ValueError):
         return []
 
     requested = db.active_request_foreign_ids()
-    out: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    # Collapse the many recordings of the same song (studio, live, remasters…)
+    # into one row, keeping the recording whose best album ranks highest — not
+    # just whichever MusicBrainz happened to list first (often a live take).
+    best: dict[tuple[str, str], tuple[tuple, dict]] = {}
     for rec in data.get("recordings", []):
         rg = _pick_release_group(rec)
         if not rg:
@@ -307,12 +318,11 @@ async def search_tracks(term: str, limit: int = 25) -> list[dict]:
         credit = rec.get("artist-credit") or []
         artist_name = credit[0].get("name") if credit else None
         title = rec.get("title")
-        # Collapse the many release pressings of the same song into one row.
         dedupe = (_norm_text(title), _norm_text(artist_name))
-        if dedupe in seen:
+        prev = best.get(dedupe)
+        if prev is not None and prev[0] <= rg["rank"]:
             continue
-        seen.add(dedupe)
-        out.append({
+        best[dedupe] = (rg["rank"], {
             "type": "track",
             "foreignId": rec.get("id"),
             "title": title,
@@ -325,7 +335,8 @@ async def search_tracks(term: str, limit: int = 25) -> list[dict]:
             "albumForeignId": rg["id"],
             "albumTitle": rg.get("title"),
         })
-    return out
+    # dict order = first appearance, so MusicBrainz's relevance order is kept.
+    return [row for _rank, row in best.values()]
 
 
 # A release-group's tracklist never changes, so cache it for the process life.
@@ -411,13 +422,22 @@ async def lookup_artist_by_id(foreign_artist_id: str) -> Optional[dict]:
 
 
 async def artist_albums(foreign_artist_id: str) -> list[dict]:
-    """Albums for an artist (library if present, else metadata server)."""
+    """Albums for an artist (library if present, else metadata server).
+
+    For a library artist Lidarr only lists the release types its metadata
+    profile allows — often Albums only — so its singles and EPs would never show
+    up (on the artist page or in "Request all"). Merge in the metadata server's
+    discography for anything Lidarr doesn't list; requesting one of those goes
+    through request_album's metadata-profile self-heal."""
     existing = await find_library_artist(foreign_artist_id)
     if existing:
         async with _client() as c:
             r = await c.get("/album", params={"artistId": existing["id"]})
             r.raise_for_status()
             albums = [normalize_album(x) for x in r.json()]
+        known = {a["foreignId"] for a in albums}
+        albums += [a for a in await _metadata_artist_albums(foreign_artist_id)
+                   if a["foreignId"] not in known]
         albums.sort(key=lambda x: x["year"] or 0, reverse=True)
     else:
         albums = await _metadata_artist_albums(foreign_artist_id)
