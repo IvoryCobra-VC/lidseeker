@@ -253,3 +253,58 @@ class RequestAllOut(BaseModel):
     requested: int = 0
     alreadyInLibrary: int = 0
     alreadyRequested: int = 0
+
+
+# --- Playlist import -------------------------------------------------------
+
+class ImportSources(BaseModel):
+    spotify: bool                   # SPOTIFY_CLIENT_ID/SECRET set on the server
+    listenbrainz: bool = True
+    text: bool = True
+    csv: bool = True
+    maxTracks: int
+
+
+class ImportPreviewIn(BaseModel):
+    # A Spotify / ListenBrainz link, pasted "Artist - Track" lines, or CSV text.
+    text: Optional[str] = None
+    url: Optional[str] = None       # alias for a link; `text` wins when both are set
+
+
+class ImportAlbum(SearchResult):
+    tracksMatched: int = 1          # playlist tracks that map to this album
+    trackTitles: list[str] = []
+
+
+class ImportResult(BaseModel):
+    title: str
+    source: str                     # spotify | listenbrainz | csv | text
+    sourceUrl: Optional[str] = None
+    totalTracks: int
+    albums: list[ImportAlbum]
+    unmatched: list[str]
+    notice: Optional[str] = None    # e.g. "Only the first 500 of 812 tracks…"
+
+
+class ImportProgress(BaseModel):
+    done: int
+    total: int
+
+
+class ImportJob(BaseModel):
+    jobId: str
+    state: Literal["running", "done", "error"]
+    progress: ImportProgress
+    result: Optional[ImportResult] = None
+    error: Optional[str] = None
+
+
+class ImportConfirmIn(BaseModel):
+    jobId: str
+    foreignIds: list[str]
+
+
+class ImportConfirmOut(BaseModel):
+    batchId: Optional[int] = None
+    queued: int
+    skipped: int

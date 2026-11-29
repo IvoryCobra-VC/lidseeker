@@ -20,6 +20,7 @@ export function Layout() {
               Discover
             </NavLink>
             <NavLink to="/search">Search</NavLink>
+            <NavLink to="/import">Import</NavLink>
             <NavLink to="/requests">Requests</NavLink>
             <NavLink to="/stats">Stats</NavLink>
             <NavLink to="/settings">Settings</NavLink>

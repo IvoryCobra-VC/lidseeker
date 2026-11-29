@@ -218,6 +218,10 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
   or everything, see how many would be requested (and how many you already have), and optionally
   also get future releases. Each release becomes its own request, grouped under the artist's name;
   more than 25 at once asks you to confirm twice.
+- **Playlist import** — paste a Spotify or ListenBrainz playlist link, a list of "Artist - Track"
+  lines, or a CSV (Exportify exports work as-is). Lidseeker matches every track to its album, shows
+  the unique albums ("4 tracks from this playlist") with owned ones greyed out and unmatched lines
+  listed, and requests the ones you tick as one group.
 - **Live request pipeline** — every request shows a 5-stage tracker (requested → searching →
   downloading → importing → available) with a progress bar, pushed instantly via **Server-Sent Events**.
 - **Status at a glance** — the web UI shows a ready / downloading / pending / failed summary; the
@@ -271,6 +275,8 @@ All settings are environment variables on the backend container.
 | `RECOMMENDATIONS_ENABLED` | `true` | "For you" + Similar artists. Set `false` to make no calls to ListenBrainz / Last.fm |
 | `LISTENBRAINZ_SIMILAR_ALGORITHM` | `session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30` | ListenBrainz labs similar-artists dataset to query |
 | `LASTFM_API_KEY` | – | Optional Last.fm fallback when ListenBrainz errors or knows nothing about an artist |
+| `SPOTIFY_CLIENT_ID` | – | Spotify developer app client ID — enables Spotify links in **Import** (client-credentials, no user login) |
+| `SPOTIFY_CLIENT_SECRET` | – | The matching client secret. Without both, Import still takes ListenBrainz links, pasted lists and CSV |
 
 **Soularr + slskd adapter (optional)**
 
@@ -343,6 +349,12 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
 - **Metadata-profile self-heal** — requesting a single / EP / live / soundtrack release for an artist whose
   Lidarr metadata profile hides that type now moves the artist onto an all-types profile (only the
   requested album gets monitored) instead of failing with "Couldn't find this album in Lidarr".
+- **Playlist import** (web `/import`, Android Search → top-bar icon) — Spotify playlist / album links
+  (set `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET`), ListenBrainz playlist links, pasted
+  "Artist - Track" lines or CSV (Exportify). Tracks are matched to albums (album name first, then
+  MusicBrainz recording / ISRC, rate-limited to 1 req/s), shown as a checklist, and requested as one
+  playlist group. Up to 500 tracks per import. New `GET /api/import/sources`, `POST /api/import/preview`,
+  `GET /api/import/{jobId}`, `POST /api/import/confirm`.
 
 ### v0.5.1-beta
 Two community fixes — thank you!

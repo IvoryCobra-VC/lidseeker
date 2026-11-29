@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -42,6 +43,7 @@ import androidx.navigation.compose.rememberNavController
 import com.lidseeker.app.repository
 import com.lidseeker.app.ui.detail.ArtistDetailScreen
 import com.lidseeker.app.ui.discover.DiscoverScreen
+import com.lidseeker.app.ui.importer.ImportScreen
 import com.lidseeker.app.ui.login.LoginScreen
 import com.lidseeker.app.ui.requests.RequestsScreen
 import com.lidseeker.app.ui.search.SearchScreen
@@ -55,6 +57,7 @@ object Routes {
     const val REQUESTS = "requests"
     const val SETTINGS = "settings"
     const val STATS = "stats"
+    const val IMPORT = "import"
     const val ARTIST = "artist/{foreignId}?name={name}"
     fun artist(foreignId: String, name: String) =
         "artist/$foreignId?name=${java.net.URLEncoder.encode(name, "UTF-8")}"
@@ -116,7 +119,11 @@ fun AppRoot() {
             }
         }
         composable(Routes.SEARCH) {
-            HomeScaffold(nav, Routes.SEARCH, "Search", onLogout) { inner ->
+            HomeScaffold(nav, Routes.SEARCH, "Search", onLogout, extraActions = {
+                IconButton(onClick = { nav.navigate(Routes.IMPORT) }) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Import playlist")
+                }
+            }) { inner ->
                 SearchScreen(
                     modifier = Modifier.padding(inner),
                     onArtistClick = { r -> nav.navigate(Routes.artist(r.foreignId, r.title)) },
@@ -138,6 +145,15 @@ fun AppRoot() {
         composable(Routes.STATS) {
             StatsScreen(onBack = { nav.popBackStack() })
         }
+        composable(Routes.IMPORT) {
+            ImportScreen(
+                onBack = { nav.popBackStack() },
+                onOpenRequests = {
+                    nav.popBackStack()
+                    navigateTab(nav, Routes.REQUESTS)
+                },
+            )
+        }
         composable(Routes.ARTIST) { entry ->
             ArtistDetailScreen(
                 foreignId = entry.arguments?.getString("foreignId").orEmpty(),
@@ -156,6 +172,7 @@ private fun HomeScaffold(
     current: String,
     title: String,
     onLogout: () -> Unit,
+    extraActions: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     val navItemColors = NavigationBarItemDefaults.colors(
@@ -176,6 +193,7 @@ private fun HomeScaffold(
                     actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
                 actions = {
+                    extraActions()
                     IconButton(onClick = { nav.navigate(Routes.STATS) }) {
                         Icon(Icons.Filled.BarChart, contentDescription = "Stats")
                     }

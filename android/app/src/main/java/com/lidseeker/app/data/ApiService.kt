@@ -104,4 +104,16 @@ interface ApiService {
 
     @GET("api/requests/{id}/events")
     suspend fun requestEvents(@Path("id") id: Int): List<RequestEvent>
+
+    @GET("api/import/sources")
+    suspend fun importSources(): ImportSources
+
+    @POST("api/import/preview")
+    suspend fun importPreview(@Body body: ImportPreviewBody): ImportJob
+
+    @GET("api/import/{jobId}")
+    suspend fun importJob(@Path("jobId") jobId: String): ImportJob
+
+    @POST("api/import/confirm")
+    suspend fun importConfirm(@Body body: ImportConfirmBody): ImportConfirmOut
 }
