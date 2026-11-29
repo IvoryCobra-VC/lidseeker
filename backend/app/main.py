@@ -521,7 +521,11 @@ async def list_requests(user: auth.CurrentUser = Depends(auth.require_user)) -> 
     progress = db.batch_progress(batch_ids)
     # Fetch Lidarr's download queue ONCE for the whole batch (not per row).
     queue_index = await lidarr.queue_index()
-    sem = asyncio.Semaphore(_REQUESTS_CONCURRENCY)
+    # Native mode: warm the (TTL-cached) Lidarr blocklist once so every row's
+    # pipeline reads it from cache instead of re-fetching it.
+    if not config.SOULARR_ENABLED:
+        await lidarr.blocklist_index()
+    sem =asyncio.Semaphore(_REQUESTS_CONCURRENCY)
 
     async def _resolve(row: dict) -> dict:
         async with sem:
@@ -586,6 +590,13 @@ async def retry_request(
         raise HTTPException(403, "That isn't your request.")
     soularr_cfg.clear_denylist_entry(row["lidarr_album_id"])
     db.reset_search_attempts(rid)
+    # Lidarr's own blocklist, in both modes (Soularr installs still hit it when
+    # a Lidarr import fails). Best-effort: the re-search below still runs.
+    cleared = 0
+    try:
+        cleared = await lidarr.clear_blocklist_for_album(row["lidarr_album_id"])
+    except httpx.HTTPError as e:
+        log.warning("retry_request %s: couldn't clear Lidarr blocklist: %s", rid, e)
 
     # Never got added to Lidarr (errored before the album resolved) — re-add it.
     if not row["lidarr_album_id"]:
@@ -611,6 +622,9 @@ async def retry_request(
             await soularr_ctl.trigger_run()
         except Exception as e:  # noqa: BLE001
             log.warning("retry_request %s: Soularr trigger failed: %s", rid, e)
+    if cleared:
+        noun = "download" if cleared == 1 else "downloads"
+        return {"ok": True, "message": f"Cleared {cleared} rejected {noun} — searching again."}
     return {"ok": True, "message": "Retrying — searching again now."}
 
 

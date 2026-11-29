@@ -291,6 +291,7 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
 ### Unreleased
+- **Retry clears Lidarr's blocklist** — a download Lidarr rejected now shows as failed (native mode) and Retry removes the album's blocklist entries before searching again, in both modes.
 - **Request history + stats** (web + Android) — each request records a status timeline, shown in the
   expanded row; a new **History** tab includes cleared requests; a new **Stats** page (web `/stats`,
   Android top bar / Settings) shows success rate, median / 90th-percentile time to available, requests
