@@ -122,7 +122,25 @@ def size_ok(w: int) -> bool:
 
 
 def cached_path(key: str, w: int) -> str:
-    return os.path.join(_cache_dir(), key[:2], f"{key}-{w}.webp")
+    """Where a thumbnail lives on disk — always inside the cache directory."""
+    base = os.path.realpath(_cache_dir())
+    path = os.path.realpath(os.path.join(base, key[:2], f"{key}-{int(w)}.webp"))
+    if not path.startswith(base + os.sep):
+        raise ValueError("thumbnail path escapes the cache directory")
+    return path
+
+
+async def thumbnail_for_key(key: str, w: int) -> Optional[str]:
+    """Path of the thumbnail an API response linked to (fetching it on first
+    use), or None for an unknown key / unsupported size / unavailable image.
+    The key only selects a URL the server registered; the file name is
+    re-derived from that URL, never taken from the request."""
+    if not size_ok(w):
+        return None
+    url = source_for(key)
+    if not url:
+        return None
+    return await get_thumbnail(url, w)
 
 
 def _client() -> httpx.AsyncClient:

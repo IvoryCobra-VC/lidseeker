@@ -1177,11 +1177,7 @@ async def search_request_now(
 async def image_thumbnail(key: str, w: int) -> FileResponse:
     """A cached thumbnail by key. Keys are only issued by the API (see
     images.proxied), so this can never fetch a URL a client made up."""
-    if not images.size_ok(w):
-        raise HTTPException(404, "Not found")
-    path = images.cached_path(key, w) if images.source_for(key) else None
-    if path and not os.path.isfile(path):
-        path = await images.get_thumbnail(images.source_for(key), w)
+    path = await images.thumbnail_for_key(key, w)
     if not path:
         raise HTTPException(404, "Image unavailable")
     # The key is the hash of the source URL, so the bytes never change.
