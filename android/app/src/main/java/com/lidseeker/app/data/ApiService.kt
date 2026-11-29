@@ -26,6 +26,17 @@ interface ApiService {
 
     @GET("api/recommendations")
     suspend fun recommendations(): Recommendations
+    @GET("api/artist/{foreignId}/request-all/preview")
+    suspend fun requestAllPreview(
+        @Path("foreignId") foreignId: String,
+        @Query("scope") scope: String,
+    ): RequestAllPreview
+
+    @POST("api/artist/{foreignId}/request-all")
+    suspend fun requestAll(
+        @Path("foreignId") foreignId: String,
+        @Body body: RequestAllBody,
+    ): RequestAllResult
 
     @GET("api/album/{foreignId}/tracks")
     suspend fun albumTracks(@Path("foreignId") foreignId: String): List<Track>

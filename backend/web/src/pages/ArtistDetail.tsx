@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { SearchResult } from "../types";
 import { CoverArt } from "../components/MediaRow";
 import { EmptyState, Spinner } from "../components/States";
+import { RequestAllDialog } from "../components/RequestAllDialog";
 
 const isSingleOrEp = (a: SearchResult) => {
   const t = (a.albumType ?? "").toLowerCase();
@@ -37,6 +38,13 @@ export function ArtistDetail() {
     return () => {
       alive = false;
     };
+  }, [id]);
+  const [showRequestAll, setShowRequestAll] = useState(false);
+  const [requestAllMsg, setRequestAllMsg] = useState<string | null>(null);
+  // Moving to another artist (e.g. via "Similar artists") drops the last result + dialog.
+  useEffect(() => {
+    setRequestAllMsg(null);
+    setShowRequestAll(false);
   }, [id]);
 
   useEffect(() => {
@@ -102,7 +110,23 @@ export function ArtistDetail() {
             ‹ Back to search
           </Link>
         </div>
+        <button className="btn small" style={{ marginLeft: "auto" }} onClick={() => setShowRequestAll(true)}>
+          Request all…
+        </button>
       </div>
+      {requestAllMsg && <div className="toast" style={{ marginBottom: 10 }}>{requestAllMsg}</div>}
+      {showRequestAll && (
+        <RequestAllDialog
+          artistId={id}
+          artistName={name}
+          onClose={() => setShowRequestAll(false)}
+          onDone={(out) => {
+            setShowRequestAll(false);
+            setRequestAllMsg(out.message ?? null);
+            api.artistAlbums(id).then(setAlbums).catch(() => {});
+          }}
+        />
+      )}
 
       <div className="tabs" style={{ marginBottom: 12 }}>
         <button className={tab === "albums" ? "on" : ""} onClick={() => setTab("albums")}>

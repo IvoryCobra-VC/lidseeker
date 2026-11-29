@@ -24,6 +24,7 @@ from .schemas import (
     SettingsIn, StatsOut, TokenOut,
     Track, User, UserCreate,
 )
+from .schemas import RequestAllIn, RequestAllOut, RequestAllPreview
 
 # Uvicorn only configures its own loggers; without this the app's log.info
 # calls (give-up counter, slskd cleanup, …) are dropped at root level WARNING.
@@ -482,6 +483,36 @@ async def _process_sequentially(request_ids: list[int]) -> None:
         await _process_request(rid, row["type"], row["foreign_id"])
 
 
+def _batch_options(batch_id: int | None) -> dict:
+    batch = db.get_batch(batch_id) if batch_id else None
+    try:
+        opts = _json.loads(batch["options_json"]) if batch and batch.get("options_json") else {}
+    except ValueError:
+        return {}
+    return opts if isinstance(opts, dict) else {}
+
+
+async def _process_batch(request_ids: list[int], batch_id: int | None) -> None:
+    """Process a batch's rows one at a time, then apply batch-level options.
+
+    `includeFuture` (request-all-artist) sets the artist's monitorNewItems to
+    "all" only HERE — after the batch's albums have been processed, so the
+    artist already exists in Lidarr. The add path itself always pins "none"
+    (otherwise the add/refresh would monitor the whole back catalogue)."""
+    await _process_sequentially(request_ids)
+    if not _batch_options(batch_id).get("includeFuture"):
+        return
+    artist_ids = {
+        row["lidarr_artist_id"] for rid in request_ids
+        if (row := db.get_request(rid)) and row.get("lidarr_artist_id")
+    }
+    for artist_id in artist_ids:   # one artist per artist batch
+        try:
+            await lidarr.set_artist_monitor_new_items(artist_id, "all")
+        except Exception:  # noqa: BLE001 — the albums are requested; this is a bonus
+            log.exception("couldn't enable future releases for artist %s", artist_id)
+
+
 async def _enqueue_albums(albums: list[dict], user: auth.CurrentUser, batch_id: int | None,
                           release_ids: dict[str, str] | None = None) -> list[dict]:
     """Bulk-request albums (SearchResult-shaped dicts: foreignId, title, artist,
@@ -505,7 +536,7 @@ async def _enqueue_albums(albums: list[dict], user: auth.CurrentUser, batch_id: 
             user_id=user.id, batch_id=batch_id, release_foreign_id=release_ids.get(fid),
         ))
     if rows:
-        task = asyncio.create_task(_process_sequentially([r["id"] for r in rows]))
+        task = asyncio.create_task(_process_batch([r["id"] for r in rows], batch_id))
         _background_tasks.add(task)
         task.add_done_callback(_background_tasks.discard)
     return rows
@@ -526,6 +557,15 @@ async def create_request(
         if not body.albumForeignId:
             raise HTTPException(400, "Track request requires albumForeignId")
         req_type, foreign_id = "album", body.albumForeignId
+
+    # Legacy whole-artist request (old clients): fan out like Request all with
+    # scope=everything and no future releases, and answer with the batch's
+    # first new row so the response is still a valid RequestOut.
+    if req_type == "artist":
+        out, rows = await _request_all(foreign_id, RequestAllIn(scope="everything"), user)
+        if not rows:
+            raise HTTPException(409, out["message"])
+        return _to_out(rows[0], batch=db.get_batch(out["batchId"]))
 
     # Fast metadata lookup so the request shows title/art immediately.
     if req_type == "album":
@@ -551,6 +591,103 @@ async def create_request(
         db.set_request_release(row["id"], body.releaseForeignId, None, explicit=True)
     background.add_task(_process_request, row["id"], req_type, foreign_id)
     return _to_out(row)
+
+
+# --------------------------------------------------------------------------
+# Request a whole artist (fan-out into one album request per release)
+# --------------------------------------------------------------------------
+ARTIST_SCOPES = ("studio", "albums_eps", "everything")
+
+
+def _in_scope(album: dict, scope: str) -> bool:
+    """`studio` = plain studio albums; `albums_eps` = albums + EPs; both skip
+    anything with a secondary type (compilation, live, soundtrack, remix, …).
+    `everything` = every release the artist page lists."""
+    if scope == "everything":
+        return True
+    allowed = {"Album"} if scope == "studio" else {"Album", "EP"}
+    return album.get("albumType") in allowed and not album.get("secondaryTypes")
+
+
+def _scope_counts(albums: list[dict], scope: str) -> dict:
+    picked = [a for a in albums if a.get("foreignId") and _in_scope(a, scope)]
+    in_lib = [a for a in picked if a.get("inLibrary")]
+    req = [a for a in picked if not a.get("inLibrary") and a.get("requested")]
+    todo = [a for a in picked if not a.get("inLibrary") and not a.get("requested")]
+    return {"total": len(picked), "alreadyInLibrary": len(in_lib),
+            "alreadyRequested": len(req), "toRequest": todo}
+
+
+async def _artist_name(foreign_id: str, albums: list[dict]) -> str | None:
+    for a in albums:
+        if a.get("artist"):
+            return a["artist"]
+    info = await lidarr.lookup_artist_by_id(foreign_id)
+    return info.get("artistName") if info else None
+
+
+@app.get("/api/artist/{foreign_id}/request-all/preview", response_model=RequestAllPreview)
+async def request_all_preview(
+    request: Request,
+    foreign_id: str,
+    scope: str = Query("studio", pattern="^(studio|albums_eps|everything)$"),
+    _user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """What "Request all" would do for each scope — counts plus the titles that
+    would be requested for `scope` — so the confirm dialog can be specific."""
+    _check_rate(_rate_limit_search, request)
+    albums = await lidarr.artist_albums(foreign_id)
+    counts = _scope_counts(albums, scope)
+    return {
+        "scope": scope,
+        "artist": await _artist_name(foreign_id, albums) if albums else None,
+        "total": counts["total"],
+        "alreadyInLibrary": counts["alreadyInLibrary"],
+        "alreadyRequested": counts["alreadyRequested"],
+        "toRequest": len(counts["toRequest"]),
+        "titles": [a.get("title") or a["foreignId"] for a in counts["toRequest"]],
+        "scopes": {s: len(_scope_counts(albums, s)["toRequest"]) for s in ARTIST_SCOPES},
+    }
+
+
+async def _request_all(foreign_id: str, body: RequestAllIn,
+                       user: auth.CurrentUser) -> tuple[dict, list[dict]]:
+    albums = await lidarr.artist_albums(foreign_id)
+    counts = _scope_counts(albums, body.scope)
+    todo = counts["toRequest"]
+    out = {"ok": True, "batchId": None, "requested": 0,
+           "alreadyInLibrary": counts["alreadyInLibrary"],
+           "alreadyRequested": counts["alreadyRequested"]}
+    if not todo:
+        out["message"] = ("Nothing new to request — everything in that scope is "
+                          "already in your library or requested.")
+        return out, []
+    name = await _artist_name(foreign_id, albums) or foreign_id
+    batch = db.create_batch(
+        kind="artist", title=name, user_id=user.id, total=len(todo),
+        options={"scope": body.scope, "includeFuture": body.includeFuture,
+                 "artistForeignId": foreign_id},
+    )
+    rows = await _enqueue_albums(todo, user, batch["id"])
+    if len(rows) != len(todo):
+        db.set_batch_total(batch["id"], len(rows))
+    out.update(batchId=batch["id"], requested=len(rows),
+               message=f"Requested {len(rows)} release{'s' if len(rows) != 1 else ''} "
+                       f"by {name}.")
+    return out, rows
+
+
+@app.post("/api/artist/{foreign_id}/request-all", response_model=RequestAllOut)
+async def request_all(
+    foreign_id: str,
+    body: RequestAllIn,
+    user: auth.CurrentUser = Depends(auth.require_user),
+) -> dict:
+    """Request every release of an artist in `scope`, as one album request each
+    under a batch (kind=artist, titled with the artist's name). Skips albums
+    already in the library or already requested."""
+    out, _rows = await _request_all(foreign_id, body, user)
+    return out
 
 
 # Resolve at most this many requests' live status concurrently. Bounds the burst

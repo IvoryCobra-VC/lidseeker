@@ -14,6 +14,7 @@ import type {
   Track,
   User,
 } from "./types";
+import type { ArtistScope, RequestAllOut, RequestAllPreview } from "./types";
 
 const TOKEN_KEY = "lidseeker_token";
 
@@ -87,6 +88,16 @@ export const api = {
     req<SearchResult[]>(`/artist/${encodeURIComponent(foreignId)}/similar`),
 
   recommendations: () => req<Recommendations>("/recommendations"),
+  requestAllPreview: (foreignId: string, scope: ArtistScope) =>
+    req<RequestAllPreview>(
+      `/artist/${encodeURIComponent(foreignId)}/request-all/preview${qs({ scope })}`,
+    ),
+
+  requestAll: (foreignId: string, scope: ArtistScope, includeFuture: boolean) =>
+    req<RequestAllOut>(`/artist/${encodeURIComponent(foreignId)}/request-all`, {
+      method: "POST",
+      body: JSON.stringify({ scope, includeFuture }),
+    }),
 
   albumTracks: (foreignId: string) =>
     req<Track[]>(`/album/${encodeURIComponent(foreignId)}/tracks`),

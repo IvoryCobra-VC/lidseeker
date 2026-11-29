@@ -216,6 +216,25 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(artist_albums(unquote(p.split("/")[2])))
         if p.startswith("/album/") and p.endswith("/editions"):
             return self.send_json(EDITIONS)
+        if p.startswith("/artist/") and p.endswith("/request-all/preview"):
+            rows = artist_albums(unquote(p.split("/")[2]))
+            scope = q.get("scope", "studio")
+            allowed = {"studio": {"Album"}, "albums_eps": {"Album", "EP"}}
+            def pick(s):
+                return [a for a in rows if s == "everything" or a["albumType"] in allowed[s]]
+            picked = pick(scope)
+            todo = [a for a in picked if not a["inLibrary"]]
+            return self.send_json({
+                "scope": scope, "artist": rows[0]["artist"] if rows else None,
+                "total": len(picked), "alreadyInLibrary": len(picked) - len(todo),
+                "alreadyRequested": 0, "toRequest": len(todo),
+                "titles": [a["title"] for a in todo],
+                "scopes": {s: len([a for a in pick(s) if not a["inLibrary"]])
+                           for s in ("studio", "albums_eps", "everything")}})
+        if p.startswith("/artist/") and p.endswith("/request-all"):
+            return self.send_json({"ok": True, "message": "Requested 3 releases by Lumen Drive.",
+                                   "batchId": 1, "requested": 3, "alreadyInLibrary": 1,
+                                   "alreadyRequested": 0})
         if p == "/requests":
             return self.send_json(REQUESTS)
         if p == "/requests/history":

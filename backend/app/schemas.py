@@ -221,3 +221,35 @@ class StatsOut(BaseModel):
     failureReasons: list[ReasonCount] = []
     topArtists: list[ArtistCount] = []
     byUser: Optional[list[UserStat]] = None      # admins only
+
+
+# --- Request a whole artist --------------------------------------------------
+ArtistScope = Literal["studio", "albums_eps", "everything"]
+
+
+class RequestAllIn(BaseModel):
+    scope: ArtistScope = "studio"
+    # Also monitor the artist's future releases (Lidarr monitorNewItems="all").
+    # Asked each time in the confirm dialog; off by default.
+    includeFuture: bool = False
+
+
+class RequestAllPreview(BaseModel):
+    scope: ArtistScope
+    artist: Optional[str] = None
+    total: int                  # albums in this scope
+    alreadyInLibrary: int
+    alreadyRequested: int
+    toRequest: int              # what a request-all would actually add
+    titles: list[str] = []      # titles of the albums that would be requested
+    # toRequest for every scope, so the dialog can label each option in one call.
+    scopes: dict[str, int] = {}
+
+
+class RequestAllOut(BaseModel):
+    ok: bool = True
+    message: Optional[str] = None
+    batchId: Optional[int] = None     # None when there was nothing to request
+    requested: int = 0
+    alreadyInLibrary: int = 0
+    alreadyRequested: int = 0

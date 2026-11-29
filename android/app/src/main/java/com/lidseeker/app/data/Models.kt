@@ -184,3 +184,31 @@ data class ArtistCount(val artist: String, val n: Int)
 
 @Serializable
 data class UserStat(val username: String, val requested: Int, val available: Int, val failed: Int)
+
+// --- Request a whole artist ---------------------------------------------------
+/** scope: "studio" | "albums_eps" | "everything". */
+@Serializable
+data class RequestAllBody(val scope: String, val includeFuture: Boolean)
+
+@Serializable
+data class RequestAllPreview(
+    val scope: String,
+    val artist: String? = null,
+    val total: Int = 0,
+    val alreadyInLibrary: Int = 0,
+    val alreadyRequested: Int = 0,
+    val toRequest: Int = 0,
+    val titles: List<String> = emptyList(),
+    /** toRequest per scope, so each option can show its count. */
+    val scopes: Map<String, Int> = emptyMap(),
+)
+
+@Serializable
+data class RequestAllResult(
+    val ok: Boolean = true,
+    val message: String? = null,
+    val batchId: Int? = null,
+    val requested: Int = 0,
+    val alreadyInLibrary: Int = 0,
+    val alreadyRequested: Int = 0,
+)

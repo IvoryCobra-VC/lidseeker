@@ -132,3 +132,26 @@ export type StatsOut = {
   topArtists?: { artist: string; n: number }[];
   byUser?: { username: string; requested: number; available: number; failed: number }[] | null;
 };
+
+// Request a whole artist.
+export type ArtistScope = "studio" | "albums_eps" | "everything";
+
+export type RequestAllPreview = {
+  scope: ArtistScope;
+  artist?: string | null;
+  total: number;
+  alreadyInLibrary: number;
+  alreadyRequested: number;
+  toRequest: number;
+  titles: string[];
+  scopes: Partial<Record<ArtistScope, number>>;
+};
+
+export type RequestAllOut = {
+  ok: boolean;
+  message?: string | null;
+  batchId?: number | null;
+  requested: number;
+  alreadyInLibrary: number;
+  alreadyRequested: number;
+};
