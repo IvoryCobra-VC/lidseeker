@@ -7,6 +7,7 @@ import { Search } from "./pages/Search";
 import { ArtistDetail } from "./pages/ArtistDetail";
 import { Requests } from "./pages/Requests";
 import { Settings } from "./pages/Settings";
+import { Stats } from "./pages/Stats";
 
 export default function App() {
   return (
@@ -24,6 +25,7 @@ export default function App() {
           <Route path="search" element={<Search />} />
           <Route path="artist/:id" element={<ArtistDetail />} />
           <Route path="requests" element={<Requests />} />
+          <Route path="stats" element={<Stats />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>

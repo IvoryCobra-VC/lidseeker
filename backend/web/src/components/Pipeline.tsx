@@ -1,4 +1,5 @@
-import type { Pipeline as PipelineT, ServiceLink } from "../types";
+import type { Pipeline as PipelineT, RequestEvent, ServiceLink } from "../types";
+import { Timeline } from "./Timeline";
 
 // Only render service links that are real http(s) URLs — a SERVICE_LINKS entry
 // with a javascript:/data: scheme must never become a live href.
@@ -27,6 +28,7 @@ export function Pipeline({
   onRemove,
   retrying,
   searching,
+  events,
 }: {
   pipeline: PipelineT;
   services: ServiceLink[];
@@ -35,6 +37,7 @@ export function Pipeline({
   onRemove: () => void;
   retrying: boolean;
   searching: boolean;
+  events?: RequestEvent[] | null; // status timeline (null = loading); omit to hide
 }) {
   const showBar =
     pipeline.stage === "downloading" ||
@@ -98,6 +101,8 @@ export function Pipeline({
           Remove
         </button>
       </div>
+
+      {events !== undefined && <Timeline events={events} />}
 
       {!isAvailable && services.length > 0 && (
         <div className="linkchips">

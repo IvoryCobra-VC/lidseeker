@@ -73,6 +73,40 @@ REQUESTS = [
      "createdAt": "2026-11-18T21:05:00Z", "pipeline": pipeline("available", 100, "In your library.", 10, 10)},
 ]
 
+# A whole-artist batch, grouped under one "Artist: Lumen Drive — 1/3 ready" header.
+for i, (t, st, stage, pct) in enumerate([("Low Orbit", "available", "available", 100),
+                                         ("Kite Season", "downloading", "downloading", 40),
+                                         ("Tape Weather", "pending", "searching", 0)]):
+    REQUESTS.insert(i, {
+        "id": 10 + i, "type": "album", "foreignId": fid("Lumen Drive", t), "title": t, "artist": "Lumen Drive",
+        "imageUrl": f"/covers/{fid('Lumen Drive', t)}.svg", "status": st, "createdAt": "2026-11-21T08:00:00Z",
+        "pipeline": pipeline(stage, pct, "Looking for a source…" if stage == "searching" else "", 0, 10),
+        "batchId": 1, "batchTitle": "Lumen Drive", "batchKind": "artist", "batchReady": 1, "batchTotal": 3})
+
+HISTORY = REQUESTS + [
+    {"id": 0, "type": "album", "foreignId": fid("Orla Finch", "Midnight Mile"), "title": "Midnight Mile",
+     "artist": "Orla Finch", "imageUrl": f"/covers/{fid('Orla Finch', 'Midnight Mile')}.svg", "status": "available",
+     "createdAt": "2026-10-02T12:00:00Z", "hidden": True},
+    {"id": -1, "type": "album", "foreignId": fid("Kid Ozone", "Radio Saints"), "title": "Radio Saints",
+     "artist": "Kid Ozone", "imageUrl": f"/covers/{fid('Kid Ozone', 'Radio Saints')}.svg", "status": "failed",
+     "createdAt": "2026-09-14T12:00:00Z", "failureReason": "No source found after 5 searches"},
+]
+EVENTS = [{"status": "pending", "at": "2026-11-20T09:12:00Z"},
+          {"status": "downloading", "at": "2026-11-20T09:19:00Z"},
+          {"status": "available", "at": "2026-11-20T09:41:00Z"}]
+STATS = {
+    "total": 6, "available": 3, "pending": 1, "downloading": 2, "failed": 0, "allTime": 48,
+    "successRate": 0.91, "medianHoursToAvailable": 0.8, "p90HoursToAvailable": 6.5,
+    "byMonth": [{"month": f"{2025 + (m > 12)}-{(m - 1) % 12 + 1:02d}", "requested": r, "available": a, "failed": f}
+                for m, (r, a, f) in zip(range(12, 24), [(1, 1, 0), (2, 2, 0), (0, 0, 0), (3, 2, 1), (4, 4, 0), (2, 1, 1),
+                                                         (5, 5, 0), (6, 5, 1), (3, 3, 0), (8, 7, 1), (9, 8, 0), (5, 2, 0)])],
+    "failureReasons": [{"reason": "No source found after 5 searches", "n": 3},
+                       {"reason": "Couldn't find this album in Lidarr to download", "n": 1}],
+    "topArtists": [{"artist": "Lumen Drive", "n": 9}, {"artist": "Coral Static", "n": 6},
+                   {"artist": "Orla Finch", "n": 4}, {"artist": "Kid Ozone", "n": 3}],
+    "byUser": None,
+}
+
 # ---------------------------------------------------------------- generated covers
 PALETTES = [("#ff6b6b", "#ffd93d", "#2b2d42"), ("#7bdff2", "#2a3b8f", "#f2f7ff"), ("#f72585", "#7209b7", "#4cc9f0"),
             ("#06d6a0", "#118ab2", "#073b4c"), ("#ff9f1c", "#2ec4b6", "#011627"), ("#e63946", "#1d3557", "#f1faee"),
@@ -140,8 +174,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(artist_albums(unquote(p.split("/")[2])))
         if p == "/requests":
             return self.send_json(REQUESTS)
+        if p == "/requests/history":
+            return self.send_json({"items": HISTORY, "page": 1, "pageSize": 50, "total": len(HISTORY)})
+        if p.startswith("/requests/") and p.endswith("/events"):
+            return self.send_json(EVENTS)
         if p == "/stats":
-            return self.send_json({"total": 3, "available": 2, "pending": 0, "downloading": 1, "failed": 0})
+            return self.send_json(STATS)
         if p == "/services":
             return self.send_json([])
         if p == "/settings":

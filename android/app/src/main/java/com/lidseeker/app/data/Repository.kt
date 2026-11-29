@@ -97,4 +97,10 @@ class Repository(private val settings: Settings) {
     suspend fun searchRequestNow(id: Int): ActionResult = api.searchRequestNow(id)
 
     suspend fun stats(): StatsOut = api.stats()
+
+    /** Every request incl. cleared ones, newest first, 50 a page. */
+    suspend fun history(status: String? = null, q: String? = null, page: Int = 1): HistoryPage =
+        api.history(status, q?.takeIf { it.isNotBlank() }, page)
+
+    suspend fun requestEvents(id: Int): List<RequestEvent> = api.requestEvents(id)
 }

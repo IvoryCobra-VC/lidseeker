@@ -21,6 +21,7 @@ export function Layout() {
             </NavLink>
             <NavLink to="/search">Search</NavLink>
             <NavLink to="/requests">Requests</NavLink>
+            <NavLink to="/stats">Stats</NavLink>
             <NavLink to="/settings">Settings</NavLink>
             {me && <span className="muted" style={{ alignSelf: "center", fontSize: 13, padding: "0 4px" }}>{me.username}</span>}
             <button className="logout" onClick={onLogout}>

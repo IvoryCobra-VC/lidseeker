@@ -1,27 +1,58 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { api, getToken } from "../api";
-import type { MusicRequest, ServiceLink, StatsOut } from "../types";
+import type { MusicRequest, RequestEvent, ServiceLink, StatsOut } from "../types";
 import { MediaRow } from "../components/MediaRow";
 import { StatusChip } from "../components/StatusChip";
 import { Pipeline } from "../components/Pipeline";
 import { EmptyState, Spinner } from "../components/States";
+import { groupRequests } from "./requestGroups";
+import { RequestHistory } from "./RequestHistory";
+
+type View = "active" | "history";
 
 export function Requests() {
+  const [view, setView] = useState<View>("active");
+  return (
+    <>
+      <div className="tabs" style={{ marginBottom: 14 }}>
+        <button className={view === "active" ? "on" : ""} onClick={() => setView("active")}>
+          Requests
+        </button>
+        <button className={view === "history" ? "on" : ""} onClick={() => setView("history")}>
+          History
+        </button>
+      </div>
+      {view === "active" ? <ActiveRequests /> : <RequestHistory />}
+    </>
+  );
+}
+
+function ActiveRequests() {
   const [items, setItems] = useState<MusicRequest[]>([]);
   const [services, setServices] = useState<ServiceLink[]>([]);
   const [stats, setStats] = useState<StatsOut | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [events, setEvents] = useState<Record<number, RequestEvent[] | null>>({});
+  const [openBatches, setOpenBatches] = useState<Set<number>>(new Set());
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [clearing, setClearing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<MusicRequest | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const first = useRef(true);
+  const expandedRef = useRef<number | null>(null);
 
   const errText = (e: unknown, fallback: string) =>
     e instanceof Error && e.message ? e.message : fallback;
+
+  const loadEvents = useCallback((id: number) => {
+    api
+      .requestEvents(id)
+      .then((ev) => setEvents((e) => ({ ...e, [id]: ev })))
+      .catch(() => setEvents((e) => ({ ...e, [id]: e[id] ?? [] })));
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -29,6 +60,8 @@ export function Requests() {
       setItems(list);
       setStats(s);
       setError(null);
+      // Keep the open row's timeline current as its status moves on.
+      if (expandedRef.current !== null) loadEvents(expandedRef.current);
     } catch (e: unknown) {
       setError(errText(e, "Couldn't load requests"));
     } finally {
@@ -37,7 +70,7 @@ export function Requests() {
         first.current = false;
       }
     }
-  }, []);
+  }, [loadEvents]);
 
   useEffect(() => {
     api.services().then(setServices).catch(() => {});
@@ -65,6 +98,24 @@ export function Requests() {
     const t = setTimeout(() => setActionMessage(null), 4000);
     return () => clearTimeout(t);
   }, [actionMessage]);
+
+  const toggle = (id: number) => {
+    const open = expanded === id ? null : id;
+    setExpanded(open);
+    expandedRef.current = open;
+    if (open !== null) {
+      if (events[open] === undefined) setEvents((e) => ({ ...e, [open]: null }));
+      loadEvents(open);
+    }
+  };
+
+  const toggleBatch = (id: number) =>
+    setOpenBatches((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
 
   const retry = async (id: number) => {
     setRetryingId(id);
@@ -121,9 +172,43 @@ export function Requests() {
       <EmptyState
         icon="📥"
         title="No requests yet"
-        message="Albums and artists you request will appear here, with live download status."
+        message="Albums and artists you request will appear here, with live download status. Cleared requests stay in History."
       />
     );
+
+  const renderRow = (req: MusicRequest) => {
+    const subtitle = [
+      req.artist,
+      req.type === "artist" ? "Full discography" : null,
+      req.requestedBy ? `by ${req.requestedBy}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const isOpen = expanded === req.id;
+    return (
+      <div className="card" key={req.id}>
+        <MediaRow
+          imageUrl={req.imageUrl}
+          title={req.title || req.foreignId}
+          subtitle={subtitle}
+          onClick={() => toggle(req.id)}
+          trailing={<StatusChip status={req.status} />}
+        />
+        {isOpen && req.pipeline && (
+          <Pipeline
+            pipeline={req.pipeline}
+            services={services}
+            retrying={retryingId === req.id}
+            searching={searchingId === req.id}
+            onRetry={() => retry(req.id)}
+            onSearchNow={() => searchNow(req.id)}
+            onRemove={() => setConfirmRemove(req)}
+            events={events[req.id] ?? null}
+          />
+        )}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -141,6 +226,7 @@ export function Requests() {
               onClick={clearAvailable}
               disabled={clearing}
               style={{ marginLeft: "auto" }}
+              title="Cleared requests stay in History"
             >
               {clearing ? "Clearing…" : `Clear ${stats.available} fulfilled`}
             </button>
@@ -149,35 +235,27 @@ export function Requests() {
       )}
 
       <div className="stack">
-        {items.map((req) => {
-          const subtitle = [
-            req.artist,
-            req.type === "artist" ? "Full discography" : null,
-            req.requestedBy ? `by ${req.requestedBy}` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          const isOpen = expanded === req.id;
+        {groupRequests(items).map((entry) => {
+          if (entry.kind === "single") return renderRow(entry.req);
+          const open = openBatches.has(entry.batchId);
+          const pct = entry.total ? (entry.ready / entry.total) * 100 : 0;
           return (
-            <div className="card" key={req.id}>
-              <MediaRow
-                imageUrl={req.imageUrl}
-                title={req.title || req.foreignId}
-                subtitle={subtitle}
-                onClick={() => setExpanded(isOpen ? null : req.id)}
-                trailing={<StatusChip status={req.status} />}
-              />
-              {isOpen && req.pipeline && (
-                <Pipeline
-                  pipeline={req.pipeline}
-                  services={services}
-                  retrying={retryingId === req.id}
-                  searching={searchingId === req.id}
-                  onRetry={() => retry(req.id)}
-                  onSearchNow={() => searchNow(req.id)}
-                  onRemove={() => setConfirmRemove(req)}
-                />
-              )}
+            <div className="batch" key={`b${entry.batchId}`}>
+              <button
+                className="batch-head"
+                onClick={() => toggleBatch(entry.batchId)}
+                aria-expanded={open}
+              >
+                <span className="caret">{open ? "▾" : "▸"}</span>
+                <span className="batch-title">{entry.label}</span>
+                <span className="muted batch-count">
+                  {entry.ready}/{entry.total} ready
+                </span>
+              </button>
+              <div className="bar batch-bar">
+                <div style={{ width: `${pct}%` }} />
+              </div>
+              {open && <div className="stack batch-items">{entry.items.map(renderRow)}</div>}
             </div>
           );
         })}

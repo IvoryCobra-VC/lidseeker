@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lidseeker.app.data.Pipeline
+import com.lidseeker.app.data.RequestEvent
 import com.lidseeker.app.data.ServiceLink
 
 private val ACCENT = Color(0xFF22C55E)
@@ -63,6 +64,8 @@ fun PipelineView(
     retrying: Boolean = false,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    showTimeline: Boolean = false,
+    events: List<RequestEvent>? = null,   // null while loading
 ) {
     val context = LocalContext.current
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -139,6 +142,11 @@ fun PipelineView(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        if (showTimeline) {
+            Spacer(Modifier.height(12.dp))
+            RequestTimeline(events)
         }
 
         if (services.isNotEmpty()) {

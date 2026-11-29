@@ -2,7 +2,9 @@ package com.lidseeker.app.ui.requests
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.lidseeker.app.data.ActionResult
+import com.lidseeker.app.data.HistoryPage
 import com.lidseeker.app.data.MusicRequest
+import com.lidseeker.app.data.RequestEvent
 import com.lidseeker.app.data.Repository
 import com.lidseeker.app.data.ServiceLink
 import com.lidseeker.app.data.StatsOut
@@ -180,5 +182,63 @@ class RequestsViewModelTest {
         // stats should remain null — we didn't reach the stats call
         assertNull(vm.stats)
         assertTrue(vm.error != null)
+    }
+
+    @Test
+    fun `loadEvents fills the timeline for that request`() = runTest {
+        val ev = listOf(RequestEvent("pending", "2026-11-01T10:00:00+00:00"))
+        coEvery { repo.requestEvents(1) } returns ev
+
+        vm.loadEvents(1)
+        assertTrue(vm.events.containsKey(1))
+        assertNull(vm.events[1])          // loading
+        advanceUntilIdle()
+
+        assertEquals(ev, vm.events[1])
+    }
+
+    @Test
+    fun `loadEvents failure leaves an empty timeline, not a spinner`() = runTest {
+        coEvery { repo.requestEvents(1) } throws RuntimeException("boom")
+
+        vm.loadEvents(1)
+        advanceUntilIdle()
+
+        assertEquals(emptyList<RequestEvent>(), vm.events[1])
+    }
+
+    @Test
+    fun `history mode loads, filters and pages`() = runTest {
+        val old = fakeRequest.copy(id = 9, status = "available", hidden = true)
+        coEvery { repo.history(null, "", 1) } returns HistoryPage(listOf(old), 1, 50, 2)
+        coEvery { repo.history(null, "", 2) } returns HistoryPage(listOf(fakeRequest), 2, 50, 2)
+        coEvery { repo.history("failed", "", 1) } returns HistoryPage(emptyList(), 1, 50, 0)
+
+        vm.setHistoryMode(true)
+        advanceUntilIdle()
+        assertTrue(vm.showingHistory)
+        assertEquals(listOf(old), vm.history)
+        assertEquals(2, vm.historyTotal)
+
+        vm.loadMoreHistory()
+        advanceUntilIdle()
+        assertEquals(listOf(old, fakeRequest), vm.history)
+
+        vm.loadMoreHistory()   // everything loaded: no third page
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repo.history(any(), any(), 3) }
+
+        vm.setHistoryFilter("failed")
+        advanceUntilIdle()
+        assertEquals("failed", vm.historyStatus)
+        assertEquals(emptyList<MusicRequest>(), vm.history)
+    }
+
+    @Test
+    fun `toggleBatch opens and closes a batch header`() {
+        vm.toggleBatch(4)
+        assertTrue(4 in vm.expandedBatches)
+        vm.toggleBatch(4)
+        assertFalse(4 in vm.expandedBatches)
     }
 }
