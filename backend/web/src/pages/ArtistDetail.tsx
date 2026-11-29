@@ -41,6 +41,11 @@ export function ArtistDetail() {
   }, [id]);
   const [showRequestAll, setShowRequestAll] = useState(false);
   const [requestAllMsg, setRequestAllMsg] = useState<string | null>(null);
+  // Moving to another artist (e.g. via "Similar artists") drops the last result + dialog.
+  useEffect(() => {
+    setRequestAllMsg(null);
+    setShowRequestAll(false);
+  }, [id]);
 
   useEffect(() => {
     let alive = true;
