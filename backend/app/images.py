@@ -8,23 +8,24 @@ rewritten to `/api/img?...`: the backend fetches the original once, shrinks it
 to a WebP thumbnail, keeps it on disk, and serves it with a one-year immutable
 Cache-Control so clients never ask twice.
 
-The URLs are HMAC-signed with the server's JWT secret (no auth header needed —
-<img> tags and Coil can't send one), and only known image hosts are fetched,
-re-checked on every redirect hop, so this is not an open proxy.
+A client never sends a URL: `/api/img/<key>/<size>` names an image by the hash
+of a source URL the server itself registered when it put that image in an API
+response (no auth header needed — <img> tags and Coil can't send one). Only
+known image hosts are registered or fetched, re-checked on every redirect hop,
+so this is not an open proxy.
 """
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextvars
 import hashlib
-import hmac
 import io
 import logging
 import os
+import re
 import time
 from typing import Iterable, Optional
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -38,6 +39,8 @@ _MAX_SOURCE_BYTES = 15 * 1024 * 1024
 _MAX_REDIRECTS = 5
 _NEGATIVE_TTL = 600.0            # don't re-hammer a broken source for 10 min
 _PRUNE_EVERY = 3600.0
+_KNOWN_MAX = 20000
+_KEY_RE = re.compile(r"^[0-9a-f]{32}$")
 
 # Hosts we'll fetch from (and follow redirects to). Subdomains match too, e.g.
 # ia800000.us.archive.org behind coverartarchive.org.
@@ -57,6 +60,7 @@ request_base: contextvars.ContextVar[str] = contextvars.ContextVar("request_base
 _http: Optional[httpx.AsyncClient] = None
 _locks: dict[str, asyncio.Lock] = {}
 _failed: dict[str, float] = {}
+_known: dict[str, str] = {}      # key -> source URL, mirrored in SQLite
 _last_prune = 0.0
 
 
@@ -79,43 +83,46 @@ def host_allowed(url: str) -> bool:
     )
 
 
-def _sign(u: str, w: int) -> str:
-    mac = hmac.new(config.JWT_SECRET.encode(), f"img|{w}|{u}".encode(), hashlib.sha256)
-    return mac.hexdigest()[:32]
-
-
-def _b64(url: str) -> str:
-    return base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
-
-
-def _unb64(s: str) -> str:
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
+def key_for(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()[:32]
 
 
 def proxied(url: Optional[str], size: int = THUMB_SIZE) -> Optional[str]:
     """The thumbnail URL clients should load for `url` (unchanged when the proxy
-    is off, the URL is empty/relative, or its host isn't one we fetch)."""
+    is off, the URL is empty/relative, or its host isn't one we fetch).
+    Registers the source so /api/img can resolve the key later."""
     if not url or not enabled() or not url.startswith("http") or not host_allowed(url):
         return url
-    u = _b64(url)
-    path = "/api/img?" + urlencode({"u": u, "w": size, "s": _sign(u, size)})
-    return request_base.get() + path
+    key = key_for(url)
+    if key not in _known:
+        from . import db  # local import: db imports config only, but keep it lazy
+        try:
+            db.put_image_source(key, url)
+        except Exception:  # noqa: BLE001 — never fail a response over a thumbnail
+            return url
+        if len(_known) >= _KNOWN_MAX:
+            _known.clear()
+        _known[key] = url
+    return f"{request_base.get()}/api/img/{key}/{size}"
 
 
-def decode(u: str, w: int, s: str) -> Optional[str]:
-    """Verify a signed request → the original URL, or None if it's not ours."""
-    if w not in _ALLOWED_SIZES or not hmac.compare_digest(_sign(u, w), s or ""):
+def source_for(key: str) -> Optional[str]:
+    """The registered source URL for a thumbnail key, or None if we never issued it."""
+    if not _KEY_RE.match(key or ""):
         return None
-    try:
-        url = _unb64(u)
-    except (ValueError, UnicodeDecodeError):
-        return None
-    return url if host_allowed(url) else None
+    url = _known.get(key)
+    if url is None:
+        from . import db
+        url = db.get_image_source(key)
+    return url if url and host_allowed(url) else None
 
 
-def _path_for(url: str, w: int) -> str:
-    key = hashlib.sha256(f"{w}|{url}".encode()).hexdigest()
-    return os.path.join(_cache_dir(), key[:2], key + ".webp")
+def size_ok(w: int) -> bool:
+    return w in _ALLOWED_SIZES
+
+
+def cached_path(key: str, w: int) -> str:
+    return os.path.join(_cache_dir(), key[:2], f"{key}-{w}.webp")
 
 
 def _client() -> httpx.AsyncClient:
@@ -179,7 +186,8 @@ def _write_atomic(path: str, data: bytes) -> None:
 async def get_thumbnail(url: str, w: int) -> Optional[str]:
     """Path of the cached thumbnail for `url`, fetching + resizing it on first
     use. None if the source can't be fetched or decoded."""
-    path = _path_for(url, w)
+    key = key_for(url)
+    path = cached_path(key, w)
     if os.path.isfile(path):
         try:
             os.utime(path)               # recency for the size-cap pruning
@@ -199,7 +207,7 @@ async def get_thumbnail(url: str, w: int) -> Optional[str]:
                 thumb = await asyncio.to_thread(_thumbnail, data, w)
                 await asyncio.to_thread(_write_atomic, path, thumb)
             except Exception as e:  # noqa: BLE001 — any failure = no image, placeholder
-                log.info("image proxy: couldn't fetch %s: %s", url, e)
+                log.info("image proxy: couldn't fetch image %s: %s", key, type(e).__name__)
                 _failed[path] = time.monotonic()
                 if len(_failed) > 2048:
                     _failed.clear()

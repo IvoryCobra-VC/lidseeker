@@ -320,8 +320,9 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   caches it on disk and serves it with a one-year cache header, so phones download about 15× less and
   never ask for the same cover twice. Cover Art Archive's slow archive.org redirects happen once on the
   server, not on every device. The default Discover page, the For you list and an opened artist's covers
-  are pre-fetched in the background. Signed URLs and an image-host allowlist (re-checked on every
-  redirect) keep `/api/img` from being an open proxy. New `IMAGE_PROXY` / `IMAGE_CACHE_MB` settings.
+  are pre-fetched in the background. `/api/img/<key>/<size>` only serves images the server itself
+  handed out (keys are hashes of registered source URLs), from an allowlist of image hosts re-checked on
+  every redirect, so it can't be used as an open proxy. New `IMAGE_PROXY` / `IMAGE_CACHE_MB` settings.
 - **Artist photos** on For you and Similar artists (fanart.tv images via Lidarr's metadata server,
   cached for 30 days) and in artist search results.
 - Works with existing app versions; no app update needed.

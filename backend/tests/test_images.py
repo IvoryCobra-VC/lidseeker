@@ -1,4 +1,4 @@
-"""Thumbnail proxy: signed URLs, host allowlist (incl. redirect hops), resize +
+"""Thumbnail proxy: server-issued keys, host allowlist (incl. redirect hops), resize +
 disk cache, the imageUrl serializer, and artist photos for non-library artists.
 Every upstream is stubbed with httpx.MockTransport — nothing real is called."""
 import asyncio
@@ -28,7 +28,7 @@ def _jpeg(w=1200, h=1200) -> bytes:
 def _env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "img.db"))
     monkeypatch.setattr(config, "APP_PASS_HASH", "")
-    monkeypatch.setattr(config, "JWT_SECRET", "x" * 64)
+    monkeypatch.setattr(images, "_known", {})
     monkeypatch.setattr(config, "IMAGE_PROXY", True)
     monkeypatch.setattr(config, "TRUST_PROXY", False)
     monkeypatch.setattr(images, "_http", None)
@@ -49,23 +49,22 @@ def _serve(monkeypatch, handler):
     return calls
 
 
-def _params(url):
-    from urllib.parse import parse_qs, urlparse
-    q = parse_qs(urlparse(url).query)
-    return q["u"][0], int(q["w"][0]), q["s"][0]
+def _key(url):
+    return url.rsplit("/", 2)[-2]
 
 
-def test_proxied_url_is_signed_and_round_trips():
+def test_proxied_url_registers_a_key_that_resolves_after_restart(monkeypatch):
     url = images.proxied(SRC)
-    assert url.startswith("/api/img?")
-    assert images.decode(*_params(url)) == SRC
+    assert url == f"/api/img/{images.key_for(SRC)}/{images.THUMB_SIZE}"
+    monkeypatch.setattr(images, "_known", {})          # simulate a restart
+    assert images.source_for(_key(url)) == SRC         # persisted in SQLite
 
 
-def test_tampered_or_resized_signature_rejected():
-    u, w, s = _params(images.proxied(SRC))
-    assert images.decode(u, w, "0" * 32) is None
-    assert images.decode(u, 640, s) is None          # size is part of the signature
-    assert images.decode(u, 999, s) is None          # not an allowed size
+def test_unknown_or_malformed_keys_resolve_to_nothing():
+    assert images.source_for("0" * 32) is None
+    assert images.source_for("../../etc/passwd") is None
+    assert images.source_for("ABC") is None
+    assert not images.size_ok(999)
 
 
 def test_disallowed_hosts_and_disabled_proxy_left_alone(monkeypatch):
@@ -115,14 +114,16 @@ def test_broken_source_is_negatively_cached(monkeypatch):
     assert len(calls) == 1
 
 
-def test_endpoint_serves_with_immutable_cache_and_rejects_bad_sig(monkeypatch):
-    _serve(monkeypatch, lambda r: httpx.Response(200, content=_jpeg()))
+def test_endpoint_serves_with_immutable_cache_and_rejects_unknown_keys(monkeypatch):
+    calls = _serve(monkeypatch, lambda r: httpx.Response(200, content=_jpeg()))
     client = TestClient(main.app)
-    ok = client.get(images.proxied(SRC))
+    url = images.proxied(SRC)
+    ok = client.get(url)
     assert ok.status_code == 200 and ok.headers["content-type"] == "image/webp"
     assert "immutable" in ok.headers["cache-control"]
-    u, w, _s = _params(images.proxied(SRC))
-    assert client.get(f"/api/img?u={u}&w={w}&s={'0' * 32}").status_code == 404
+    assert client.get(url).status_code == 200 and len(calls) == 1   # served from disk
+    assert client.get(f"/api/img/{'0' * 32}/320").status_code == 404
+    assert client.get(f"/api/img/{_key(url)}/999").status_code == 404
 
 
 def test_serializer_makes_absolute_urls_behind_trusted_proxy(monkeypatch):
@@ -133,10 +134,10 @@ def test_serializer_makes_absolute_urls_behind_trusted_proxy(monkeypatch):
                    "x-forwarded-host": "music.example.com"}
     images.request_base.set(main._public_base(req))
     out = SearchResult(type="album", foreignId="a", title="t", imageUrl=SRC).model_dump()
-    assert out["imageUrl"].startswith("https://music.example.com/api/img?")
+    assert out["imageUrl"].startswith("https://music.example.com/api/img/")
     row = RequestOut(id=1, type="album", foreignId="a", title="t", imageUrl=SRC,
                      status="pending", createdAt="2026-01-01").model_dump()
-    assert row["imageUrl"].startswith("https://music.example.com/api/img?")
+    assert row["imageUrl"].startswith("https://music.example.com/api/img/")
 
 
 def _skyhook(monkeypatch, payload, status=200):

@@ -1173,16 +1173,18 @@ async def search_request_now(
 # --------------------------------------------------------------------------
 # Image thumbnails (signed URLs from images.proxied — no auth header needed)
 # --------------------------------------------------------------------------
-@app.get("/api/img", include_in_schema=False)
-async def image_thumbnail(u: str = Query(..., max_length=4096), w: int = Query(...),
-                          s: str = Query(..., max_length=64)) -> FileResponse:
-    url = images.decode(u, w, s)
-    if not url:
+@app.get("/api/img/{key}/{w}", include_in_schema=False)
+async def image_thumbnail(key: str, w: int) -> FileResponse:
+    """A cached thumbnail by key. Keys are only issued by the API (see
+    images.proxied), so this can never fetch a URL a client made up."""
+    if not images.size_ok(w):
         raise HTTPException(404, "Not found")
-    path = await images.get_thumbnail(url, w)
+    path = images.cached_path(key, w) if images.source_for(key) else None
+    if path and not os.path.isfile(path):
+        path = await images.get_thumbnail(images.source_for(key), w)
     if not path:
-        raise HTTPException(502, "Image unavailable")
-    # The URL is content-addressed by the source URL, so it never changes.
+        raise HTTPException(404, "Image unavailable")
+    # The key is the hash of the source URL, so the bytes never change.
     return FileResponse(path, media_type="image/webp",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 

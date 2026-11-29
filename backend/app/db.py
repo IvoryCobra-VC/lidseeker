@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS artist_image_cache (
     fetched_at TEXT NOT NULL
 );
 
+-- Source URL for each image thumbnail key the API has handed out
+-- (/api/img/<key>/<size> only ever fetches URLs registered here).
+CREATE TABLE IF NOT EXISTS image_sources (
+    key        TEXT PRIMARY KEY,
+    url        TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS similar_cache (
     mbid         TEXT PRIMARY KEY,
     payload_json TEXT NOT NULL,
@@ -778,3 +786,17 @@ def put_artist_image(mbid: str, url: str | None) -> None:
             "ON CONFLICT(mbid) DO UPDATE SET url=excluded.url, fetched_at=excluded.fetched_at",
             (mbid, url or "", _now()),
         )
+
+
+def put_image_source(key: str, url: str) -> None:
+    with _conn() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO image_sources (key, url, created_at) VALUES (?, ?, ?)",
+            (key, url, _now()),
+        )
+
+
+def get_image_source(key: str) -> str | None:
+    with _conn() as c:
+        row = c.execute("SELECT url FROM image_sources WHERE key=?", (key,)).fetchone()
+    return row["url"] if row else None
