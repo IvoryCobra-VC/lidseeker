@@ -5,6 +5,7 @@ import type {
   HistoryPage,
   Me,
   MusicRequest,
+  Recommendations,
   RequestEvent,
   SearchResult,
   ServiceLink,
@@ -80,6 +81,11 @@ export const api = {
 
   artistAlbums: (foreignId: string) =>
     req<SearchResult[]>(`/artist/${encodeURIComponent(foreignId)}/albums`),
+
+  similarArtists: (foreignId: string) =>
+    req<SearchResult[]>(`/artist/${encodeURIComponent(foreignId)}/similar`),
+
+  recommendations: () => req<Recommendations>("/recommendations"),
 
   albumTracks: (foreignId: string) =>
     req<Track[]>(`/album/${encodeURIComponent(foreignId)}/tracks`),

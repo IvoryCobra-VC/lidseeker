@@ -15,6 +15,21 @@ export type SearchResult = {
   artistForeignId?: string | null; // albums: open the artist page
 };
 
+// "Because you have X" — an artist not in the library, and the library artists
+// that led to it.
+export type Recommendation = {
+  artist: SearchResult; // type "artist", foreignId = MBID
+  because: string[];
+  score: number;
+};
+
+export type Recommendations = {
+  enabled: boolean;
+  building: boolean; // first build after startup still running
+  items: Recommendation[];
+  updatedAt?: string | null;
+};
+
 export type Pipeline = {
   stage: string;
   stageIndex: number;
