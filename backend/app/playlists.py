@@ -95,9 +95,15 @@ class _Throttle:
 mb_throttle = _Throttle(1.0)
 
 
-async def _mb_search_tracks(query: str) -> list[dict]:
+async def _mb_search_tracks(query: str, limit: int = 5) -> list[dict]:
     await mb_throttle.wait()
-    return await lidarr.search_tracks(query, limit=5)
+    return await lidarr.search_tracks(query, limit=limit)
+
+
+# A popular song has hundreds of recordings (live bootlegs, compilations…)
+# that MusicBrainz scores identically, so the studio take is rarely in the
+# first page. Ask for official studio-album appearances first.
+_STUDIO_FILTER = " AND status:official AND primarytype:album"
 
 
 # --------------------------------------------------------------------------
@@ -501,13 +507,20 @@ class _Resolver:
         q = f'recording:"{_lucene(title)}"'
         if artist:
             q += f' AND artist:"{_lucene(artist)}"'
-        results = await _mb_search_tracks(q)
-        if artist:
-            for r in results:
-                if _artist_match(r.get("artist"), artist):
-                    return r
-            return None
-        return results[0] if results else None
+        want = _base_title(title)
+
+        def best(results: list[dict]) -> Optional[dict]:
+            if artist:
+                results = [r for r in results if _artist_match(r.get("artist"), artist)]
+            # Prefer the song itself over "Title (Live)" / "(Remix)" variants.
+            exact = [r for r in results if _base_title(r.get("title")) == want]
+            pool = exact or results
+            return pool[0] if pool else None
+
+        # Studio-album appearances first; songs only ever released as a single
+        # (or on a soundtrack) fall back to the unfiltered search.
+        return (best(await _mb_search_tracks(q + _STUDIO_FILTER, limit=100))
+                or best(await _mb_search_tracks(q)))
 
     async def by_query(self, query: str) -> Optional[dict]:
         results = await _mb_search_tracks(query)
@@ -533,17 +546,24 @@ class _Resolver:
             tr = await self.by_query(f"isrc:{item['isrc']}")
             if tr:
                 return _album_from_track(tr)
-        # 3. Pasted "Artist - Title": the title may be an album or a song.
+        # 3. Pasted "Artist - Title": the title may be an album or a song. An
+        #    album/EP match wins outright, but most songs also exist as their
+        #    own single ("Karma Police"), and a playlist line means the song —
+        #    so for a Single try the song route first (it prefers the studio
+        #    album) and only fall back to the single if that finds nothing.
+        single = None
         if item.get("title"):
             hit = await self.album(artist, item["title"])
-            if hit:
+            if hit and hit.get("albumType") == "Single":
+                single = hit
+            elif hit:
                 return hit
         track = item.get("track") or item.get("title")
         if track:
             tr = await self.track(artist, track)
             if tr:
                 return _album_from_track(tr)
-        return None
+        return single
 
 
 def _album_from_track(tr: dict) -> Optional[dict]:

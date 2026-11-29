@@ -445,3 +445,112 @@ def test_jspf_payload_roundtrip():
          "identifier": "https://musicbrainz.org/recording/8f3471b5-7e6a-48da-86a9-c1c07a0f47ae"}
     ]}})))
     assert title == "ListenBrainz playlist" and items[0]["mbid"].startswith("8f3471b5")
+
+
+def test_pasted_song_prefers_its_album_over_the_single(tmp_path, monkeypatch):
+    """"Radiohead - Karma Police" also exists as a Single release group; the
+    playlist line means the song, so it resolves to OK Computer. A title that
+    only exists as a single (no song match) still falls back to that single."""
+    _setup(tmp_path, monkeypatch)
+
+    async def _search(term, kind):
+        title = term.split(" ", 1)[1]
+        return [{"type": "album", "foreignId": f"single-{title}", "title": title,
+                 "artist": "Radiohead", "albumType": "Single"}]
+
+    async def _tracks(query, limit=25):
+        if "Karma Police" in query:
+            return [{"albumForeignId": "rg-okc", "albumTitle": "OK Computer",
+                     "artist": "Radiohead", "title": "Karma Police", "albumType": "Album"}]
+        return []
+
+    async def _owned():
+        return set()
+
+    monkeypatch.setattr(lidarr, "search", _search)
+    monkeypatch.setattr(lidarr, "search_tracks", _tracks)
+    monkeypatch.setattr(playlists, "_owned_album_ids", _owned)
+    items = [{"artist": "Radiohead", "title": "Karma Police", "line": "a"},
+             {"artist": "Radiohead", "title": "Rare B-Side", "line": "b"}]
+    res = asyncio.run(playlists.resolve(items))
+    ids = {a["foreignId"] for a in res["albums"]}
+    assert ids == {"rg-okc", "single-Rare B-Side"}
+    assert res["unmatched"] == []
+
+
+def test_song_lookup_tries_studio_albums_then_falls_back(tmp_path, monkeypatch):
+    """The first MusicBrainz query is limited to official studio albums; a song
+    that only exists on a single/soundtrack is found by the unfiltered retry."""
+    _setup(tmp_path, monkeypatch)
+    queries: list[str] = []
+
+    async def _search(term, kind):
+        return []
+
+    async def _tracks(query, limit=25):
+        queries.append(query)
+        if "primarytype:album" in query:
+            return []
+        return [{"albumForeignId": "rg-ost", "albumTitle": "Some OST",
+                 "artist": "Radiohead", "title": "Exit Music", "albumType": "Album"}]
+
+    async def _owned():
+        return set()
+
+    monkeypatch.setattr(lidarr, "search", _search)
+    monkeypatch.setattr(lidarr, "search_tracks", _tracks)
+    monkeypatch.setattr(playlists, "_owned_album_ids", _owned)
+    res = asyncio.run(playlists.resolve([{"artist": "Radiohead", "title": "Exit Music",
+                                          "line": "a"}]))
+    assert [a["foreignId"] for a in res["albums"]] == ["rg-ost"]
+    assert "status:official AND primarytype:album" in queries[0]
+    assert "primarytype" not in queries[1]
+
+
+def test_search_tracks_retries_once_on_musicbrainz_503(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    hits = []
+    rec = {"id": "rec1", "title": "Song", "artist-credit": [{"name": "Band"}],
+           "releases": [{"status": "Official", "date": "2001",
+                         "release-group": {"id": "rg1", "title": "LP",
+                                           "primary-type": "Album"}}]}
+
+    def handler(request):
+        hits.append(1)
+        if len(hits) == 1:
+            return httpx.Response(503, json={"error": "rate limited"})
+        return httpx.Response(200, json={"recordings": [rec]})
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(lidarr.httpx, "AsyncClient",
+                        lambda *a, **kw: real(*a, transport=transport, **kw))
+    monkeypatch.setattr(lidarr.asyncio, "sleep", _no_sleep)
+    out = asyncio.run(lidarr.search_tracks("recording:Song"))
+    assert len(hits) == 2 and out[0]["albumForeignId"] == "rg1"
+
+
+async def _no_sleep(_s):
+    return None
+
+
+def test_search_tracks_keeps_best_recording_of_a_song(tmp_path, monkeypatch):
+    """Many recordings of one song: keep the one on the official studio album,
+    not whichever (live bootleg) MusicBrainz listed first."""
+    _setup(tmp_path, monkeypatch)
+
+    def rec(rid, rg, status, secondary):
+        return {"id": rid, "title": "Karma Police", "artist-credit": [{"name": "Radiohead"}],
+                "releases": [{"status": status, "date": "1997",
+                              "release-group": {"id": rg, "title": rg, "primary-type": "Album",
+                                                "secondary-types": secondary}}]}
+
+    recs = [rec("r-live", "bootleg-live", "Bootleg", ["Live"]),
+            rec("r-comp", "now-97", "Official", ["Compilation"]),
+            rec("r-studio", "ok-computer", "Official", [])]
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"recordings": recs}))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(lidarr.httpx, "AsyncClient",
+                        lambda *a, **kw: real(*a, transport=transport, **kw))
+    out = asyncio.run(lidarr.search_tracks("recording:Karma Police"))
+    assert len(out) == 1 and out[0]["albumForeignId"] == "ok-computer"
