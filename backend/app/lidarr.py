@@ -411,13 +411,22 @@ async def lookup_artist_by_id(foreign_artist_id: str) -> Optional[dict]:
 
 
 async def artist_albums(foreign_artist_id: str) -> list[dict]:
-    """Albums for an artist (library if present, else metadata server)."""
+    """Albums for an artist (library if present, else metadata server).
+
+    For a library artist Lidarr only lists the release types its metadata
+    profile allows — often Albums only — so its singles and EPs would never show
+    up (on the artist page or in "Request all"). Merge in the metadata server's
+    discography for anything Lidarr doesn't list; requesting one of those goes
+    through request_album's metadata-profile self-heal."""
     existing = await find_library_artist(foreign_artist_id)
     if existing:
         async with _client() as c:
             r = await c.get("/album", params={"artistId": existing["id"]})
             r.raise_for_status()
             albums = [normalize_album(x) for x in r.json()]
+        known = {a["foreignId"] for a in albums}
+        albums += [a for a in await _metadata_artist_albums(foreign_artist_id)
+                   if a["foreignId"] not in known]
         albums.sort(key=lambda x: x["year"] or 0, reverse=True)
     else:
         albums = await _metadata_artist_albums(foreign_artist_id)
