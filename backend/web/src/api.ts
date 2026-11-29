@@ -2,6 +2,7 @@ import type {
   ActionResult,
   AppSettings,
   DiscoverCategories,
+  Edition,
   HistoryPage,
   Me,
   MusicRequest,
@@ -95,7 +96,17 @@ export const api = {
     foreignId: string;
     albumForeignId?: string;
     mode?: "album" | "track";
+    releaseForeignId?: string;
   }) => req<MusicRequest>("/request", { method: "POST", body: JSON.stringify(body) }),
+
+  albumEditions: (foreignId: string) =>
+    req<Edition[]>(`/album/${encodeURIComponent(foreignId)}/editions`),
+
+  changeEdition: (id: number, releaseForeignId: string) =>
+    req<ActionResult>(`/requests/${id}/edition`, {
+      method: "POST",
+      body: JSON.stringify({ releaseForeignId }),
+    }),
 
   requests: () => req<MusicRequest[]>("/requests"),
 

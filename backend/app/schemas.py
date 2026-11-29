@@ -51,6 +51,29 @@ class RequestIn(BaseModel):
     # the upcoming single-track path; for now any track request is album-scoped.
     albumForeignId: Optional[str] = None
     mode: Optional[Literal["album", "track"]] = None
+    # Album/track: the edition (release MBID) to download, from
+    # /api/album/{id}/editions. Omitted → the recommended edition.
+    releaseForeignId: Optional[str] = None
+
+
+class Edition(BaseModel):
+    """One edition of an album: its releases grouped by track + disc count."""
+    key: str                         # "<trackCount>x<mediumCount>"
+    trackCount: int
+    mediumCount: int = 1
+    formats: list[str] = []          # most common first, capped
+    countries: list[str] = []        # most common first, capped
+    year: Optional[int] = None       # earliest release in the group
+    releaseCount: int
+    representativeReleaseId: str     # pass this as releaseForeignId
+    recommended: bool = False        # the standard edition
+    hint: Optional[str] = None       # "Remaster", "Deluxe", a disambiguation…
+    label: str                       # "14 tracks · CD, Vinyl · 1965"
+    shortLabel: str                  # "14-track edition"
+
+
+class EditionIn(BaseModel):
+    releaseForeignId: str
 
 
 class Pipeline(BaseModel):
@@ -84,6 +107,7 @@ class RequestOut(BaseModel):
     batchReady: Optional[int] = None
     batchTotal: Optional[int] = None
     releaseForeignId: Optional[str] = None   # the chosen edition (release MBID)
+    editionLabel: Optional[str] = None       # "14-track edition"
     availableAt: Optional[str] = None        # first time it became available
     failureReason: Optional[str] = None      # short groupable reason when failed/error
     hidden: bool = False                     # cleared from the list (history only)

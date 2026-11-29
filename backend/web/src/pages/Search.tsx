@@ -5,6 +5,7 @@ import type { SearchResult } from "../types";
 import { MediaRow } from "../components/MediaRow";
 import { RequestButton, type ReqState } from "../components/RequestButton";
 import { EmptyState, Spinner } from "../components/States";
+import { EditionPicker } from "../components/EditionPicker";
 
 type Tab = "album" | "artist" | "track";
 const TAB_LABEL: Record<Tab, string> = { album: "Albums", artist: "Artists", track: "Songs" };
@@ -20,6 +21,8 @@ export function Search() {
   const [reqState, setReqState] = useState<Record<string, ReqState>>({});
   // Track requests: show a confirmation dialog before requesting the parent album.
   const [confirmTrack, setConfirmTrack] = useState<SearchResult | null>(null);
+  // Album (or a song's album) whose edition is being chosen before requesting.
+  const [picking, setPicking] = useState<SearchResult | null>(null);
 
   const run = async (t: Tab = tab) => {
     if (!term.trim()) return;
@@ -44,13 +47,13 @@ export function Search() {
     if (term.trim()) run(t);
   };
 
-  const doRequest = async (r: SearchResult) => {
+  const doRequest = async (r: SearchResult, releaseForeignId?: string) => {
     setReqState((s) => ({ ...s, [r.foreignId]: "loading" }));
     try {
       const body =
         r.type === "track"
-          ? { type: "track" as const, foreignId: r.foreignId, albumForeignId: r.albumForeignId ?? undefined }
-          : { type: "album" as const, foreignId: r.foreignId };
+          ? { type: "track" as const, foreignId: r.foreignId, albumForeignId: r.albumForeignId ?? undefined, releaseForeignId }
+          : { type: "album" as const, foreignId: r.foreignId, releaseForeignId };
       const res = await api.request(body);
       setReqState((s) => ({ ...s, [r.foreignId]: res.status === "error" ? "error" : "done" }));
     } catch {
@@ -58,12 +61,19 @@ export function Search() {
     }
   };
 
+  // Pick the edition first (skipped automatically when there's only one).
+  const pickEdition = (r: SearchResult) => {
+    if (r.type === "track" && !r.albumForeignId) return doRequest(r);
+    setReqState((s) => ({ ...s, [r.foreignId]: "loading" }));
+    setPicking(r);
+  };
+
   const request = (r: SearchResult) => {
     if (r.type === "track") {
       // Track requests add the full album — warn the user first.
       setConfirmTrack(r);
     } else {
-      doRequest(r);
+      pickEdition(r);
     }
   };
 
@@ -160,7 +170,7 @@ export function Search() {
               <button
                 className="btn primary"
                 onClick={() => {
-                  doRequest(confirmTrack);
+                  pickEdition(confirmTrack);
                   setConfirmTrack(null);
                 }}
               >
@@ -169,6 +179,24 @@ export function Search() {
             </div>
           </div>
         </div>
+      )}
+
+      {picking && (
+        <EditionPicker
+          foreignId={picking.type === "track" ? picking.albumForeignId! : picking.foreignId}
+          title={[picking.type === "track" ? picking.albumTitle : picking.title, picking.artist]
+            .filter(Boolean)
+            .join(" · ")}
+          onPick={(rel) => {
+            const r = picking;
+            setPicking(null);
+            doRequest(r, rel);
+          }}
+          onCancel={() => {
+            setReqState((s) => ({ ...s, [picking.foreignId]: "idle" }));
+            setPicking(null);
+          }}
+        />
       )}
     </>
   );

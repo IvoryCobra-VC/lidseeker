@@ -26,6 +26,7 @@ export function Pipeline({
   onRetry,
   onSearchNow,
   onRemove,
+  onChangeEdition,
   retrying,
   searching,
   events,
@@ -35,6 +36,7 @@ export function Pipeline({
   onRetry: () => void;
   onSearchNow: () => void;
   onRemove: () => void;
+  onChangeEdition?: () => void; // album requests not yet available
   retrying: boolean;
   searching: boolean;
   events?: RequestEvent[] | null; // status timeline (null = loading); omit to hide
@@ -95,6 +97,11 @@ export function Pipeline({
         {canSearch && (
           <button className="btn small" onClick={onSearchNow} disabled={searching}>
             {searching ? "Starting…" : "Search now"}
+          </button>
+        )}
+        {onChangeEdition && (
+          <button className="btn small" onClick={onChangeEdition}>
+            Change edition
           </button>
         )}
         <button className="btn small danger" onClick={onRemove}>

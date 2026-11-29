@@ -30,6 +30,12 @@ interface ApiService {
     @GET("api/album/{foreignId}/tracks")
     suspend fun albumTracks(@Path("foreignId") foreignId: String): List<Track>
 
+    @GET("api/album/{foreignId}/editions")
+    suspend fun albumEditions(@Path("foreignId") foreignId: String): List<Edition>
+
+    @POST("api/requests/{id}/edition")
+    suspend fun changeEdition(@Path("id") id: Int, @Body body: EditionBody): ActionResult
+
     @POST("api/request")
     suspend fun request(@Body body: RequestBody): MusicRequest
 

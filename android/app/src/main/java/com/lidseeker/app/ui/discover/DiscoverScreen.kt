@@ -33,6 +33,8 @@ import com.lidseeker.app.data.Recommendations
 import com.lidseeker.app.data.Repository
 import com.lidseeker.app.data.SearchResult
 import com.lidseeker.app.data.Track
+import com.lidseeker.app.ui.EditionChooser
+import com.lidseeker.app.ui.EditionSheet
 import com.lidseeker.app.ui.ExpandableAlbumCard
 import com.lidseeker.app.ui.FullScreenState
 import com.lidseeker.app.ui.LoadingState
@@ -74,6 +76,9 @@ class DiscoverViewModel(private val repo: Repository) : ViewModel() {
     var recsError by mutableStateOf<String?>(null)
         private set
     private var recsJob: Job? = null
+
+    // Edition picker shown before requesting an album with several editions.
+    val editions = EditionChooser(viewModelScope) { repo.albumEditions(it) }
 
     /** First load — skipped when returning to the tab with a list already shown. */
     fun start() { if (items.isEmpty()) load() }
@@ -160,11 +165,25 @@ class DiscoverViewModel(private val repo: Repository) : ViewModel() {
             .onSuccess { categories = it }
     }
 
+    /** Request button: choose the edition first (skipped when there's only one). */
     fun request(r: SearchResult) {
+        requestState[r.foreignId] = "loading"
+        editions.start(
+            key = r.foreignId,
+            albumForeignId = r.foreignId,
+            title = listOfNotNull(r.title, r.artist).joinToString(" · "),
+        ) { release -> submit(r, release) }
+    }
+
+    fun cancelEdition() {
+        editions.dismiss()?.let { requestState.remove(it) }
+    }
+
+    private fun submit(r: SearchResult, releaseForeignId: String?) {
         requestState[r.foreignId] = "loading"
         viewModelScope.launch {
             requestState[r.foreignId] = try {
-                val res = repo.request("album", r.foreignId)
+                val res = repo.request("album", r.foreignId, releaseForeignId = releaseForeignId)
                 if (res.status == "error") "error" else "done"
             } catch (e: Exception) {
                 "error"
@@ -181,6 +200,9 @@ fun DiscoverScreen(
     val vm: DiscoverViewModel = viewModel(factory = repoFactory { DiscoverViewModel(it) })
     LaunchedEffect(Unit) { vm.start() }
     val filtered = vm.genre != null || vm.decade != null
+    vm.editions.prompt?.let { prompt ->
+        EditionSheet(prompt = prompt, onPick = vm.editions::pick, onDismiss = vm::cancelEdition)
+    }
 
     Column(modifier.fillMaxSize()) {
         CategoryChips(

@@ -212,6 +212,8 @@ docker compose -f docker-compose.yml -f docker-compose.soularr.yml up -d
 - **Singles, EPs, live albums and soundtracks just work** — if the artist's Lidarr metadata profile
   filters that type out, Lidseeker moves the artist onto an all-types profile without monitoring any
   of the extra releases that appear (`AUTO_FIX_METADATA_PROFILE`, on by default).
+- **Choose the edition** — albums with several editions (original, deluxe, remaster, bonus tracks) ask
+  which one to download, with the standard edition recommended; change it later from the request row.
 - **Live request pipeline** — every request shows a 5-stage tracker (requested → searching →
   downloading → importing → available) with a progress bar, pushed instantly via **Server-Sent Events**.
 - **Status at a glance** — the web UI shows a ready / downloading / pending / failed summary; the
@@ -309,6 +311,14 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   `LASTFM_API_KEY`), built in the background at startup and daily, cached per artist for 7 days in a
   new `similar_cache` table. New `GET /api/recommendations` (`{enabled, building, items, updatedAt}`)
   and `GET /api/artist/{id}/similar`.
+- **Pick the edition before downloading** (web + Android) — tapping **Request** on an album with
+  several editions (e.g. a 14-track original vs a 28-track deluxe) opens a picker like
+  "14 tracks · CD, Vinyl · 1965 · Recommended"; albums with one edition request straight away. The chosen
+  release is pinned in Lidarr (only that release monitored, no auto-switching) and re-asserted if a
+  Lidarr refresh reverts it. Bulk requests (artist multi-select, older clients) get the recommended
+  edition monitored automatically, but Lidarr may still match another release of it. Request rows show the edition, and unfinished ones get **Change edition**.
+  New `GET /api/album/{id}/editions`, `POST /api/requests/{id}/edition`; `POST /api/request` accepts
+  `releaseForeignId`; requests return `editionLabel`.
 - **Request history + stats** (web + Android) — each request records a status timeline, shown in the
   expanded row; a new **History** tab includes cleared requests; a new **Stats** page (web `/stats`,
   Android top bar / Settings) shows success rate, median / 90th-percentile time to available, requests

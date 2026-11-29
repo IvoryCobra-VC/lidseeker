@@ -60,9 +60,25 @@ export type MusicRequest = {
   batchReady?: number | null;
   batchTotal?: number | null;
   releaseForeignId?: string | null;
+  editionLabel?: string | null; // "14-track edition"
   availableAt?: string | null;
   failureReason?: string | null;
   hidden?: boolean; // cleared from the list — History only
+};
+
+export type Edition = {
+  key: string;
+  trackCount: number;
+  mediumCount: number;
+  formats: string[];
+  countries: string[];
+  year?: number | null;
+  releaseCount: number;
+  representativeReleaseId: string;
+  recommended: boolean;
+  hint?: string | null;
+  label: string; // "14 tracks · CD, Vinyl · 1965"
+  shortLabel: string; // "14-track edition"
 };
 
 export type RequestEvent = { status: string; at: string; detail?: string | null };

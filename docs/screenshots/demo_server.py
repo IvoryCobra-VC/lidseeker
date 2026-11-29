@@ -129,6 +129,25 @@ PALETTES = [("#ff6b6b", "#ffd93d", "#2b2d42"), ("#7bdff2", "#2a3b8f", "#f2f7ff")
             ("#cdb4db", "#ffafcc", "#3d2c4f"), ("#ffbe0b", "#fb5607", "#3a0ca3"), ("#8338ec", "#3a86ff", "#ffbe0b"),
             ("#00f5d4", "#9b5de5", "#f15bb5"), ("#f4a261", "#264653", "#e9c46a"), ("#a2d2ff", "#023047", "#fb8500")]
 
+# Dummy editions for the edition picker (made-up release ids).
+EDITIONS = [
+    {"key": "11x1", "trackCount": 11, "mediumCount": 1, "formats": ["CD", "Vinyl", "Digital"],
+     "countries": ["United Kingdom", "Europe"], "year": 2019, "releaseCount": 6,
+     "representativeReleaseId": "demo-rel-1", "recommended": True, "hint": None,
+     "label": "11 tracks · CD, Vinyl, Digital · 2019", "shortLabel": "11-track edition"},
+    {"key": "15x1", "trackCount": 15, "mediumCount": 1, "formats": ["Digital"],
+     "countries": ["Japan"], "year": 2019, "releaseCount": 1,
+     "representativeReleaseId": "demo-rel-2", "recommended": False, "hint": "Bonus tracks",
+     "label": "15 tracks · Digital · 2019 · Bonus tracks",
+     "shortLabel": "15-track edition (Bonus tracks)"},
+    {"key": "22x2", "trackCount": 22, "mediumCount": 2, "formats": ["CD"],
+     "countries": ["Europe"], "year": 2024, "releaseCount": 2,
+     "representativeReleaseId": "demo-rel-3", "recommended": False, "hint": "Deluxe, Anniversary",
+     "label": "22 tracks · 2 discs · CD · 2024 · Deluxe, Anniversary",
+     "shortLabel": "22-track edition (Deluxe, Anniversary)"},
+]
+
+
 def cover_svg(key):
     h = int(hashlib.md5(key.encode()).hexdigest(), 16)
     a, b, c = PALETTES[int(hashlib.sha1(key.encode()).hexdigest(), 16) % len(PALETTES)]
@@ -195,6 +214,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json([artist_row(n, lib) for n, lib in SIMILAR])
         if p.startswith("/artist/") and p.endswith("/albums"):
             return self.send_json(artist_albums(unquote(p.split("/")[2])))
+        if p.startswith("/album/") and p.endswith("/editions"):
+            return self.send_json(EDITIONS)
         if p == "/requests":
             return self.send_json(REQUESTS)
         if p == "/requests/history":
