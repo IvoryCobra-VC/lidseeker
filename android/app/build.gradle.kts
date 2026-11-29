@@ -12,20 +12,33 @@ android {
         applicationId = "com.lidseeker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.6.0-beta"
+        versionCode = 13
+        versionName = "0.6.1-beta"
         vectorDrawables { useSupportLibrary = true }
+    }
+
+    // Official GitHub releases are signed with the project's fixed release key
+    // (supplied by CI through these env vars), so each new APK installs over
+    // the previous one. Without them — anyone building from source — the
+    // release build falls back to the local debug keystore.
+    val releaseKeystore = System.getenv("LIDSEEKER_KEYSTORE")?.let { file(it) }
+    val hasReleaseKey = releaseKeystore?.isFile == true
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("LIDSEEKER_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("LIDSEEKER_KEY_ALIAS")
+                keyPassword = System.getenv("LIDSEEKER_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Signed with the debug keystore so anyone can build a release APK
-            // from source without a private key. The APK is distributed via
-            // GitHub Releases; sideloaders should verify the artifact against
-            // the published SHA256 checksums.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

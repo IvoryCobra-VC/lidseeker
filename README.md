@@ -313,6 +313,15 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
+### v0.6.1-beta
+- **Android APKs now share one signing key.** Earlier releases were each signed with a throwaway
+  key, so a new APK couldn't install over the previous one. From this release on, every APK is signed
+  with the project's release key (certificate SHA-256
+  `2da5c25ac223c0cfa06529978940f06c40e4326a9d5194101213b6fa36dff716`).
+  **One-time step:** uninstall your current Lidseeker app, then install this APK and sign in again.
+  Future updates install over the top. Building from source still works without the key (a local
+  debug key is used).
+
 ### v0.6.0-beta
 - **Retry clears Lidarr's blocklist** — a download Lidarr rejected now shows as failed (native mode) and Retry removes the album's blocklist entries before searching again, in both modes.
 - **"Because you have X" recommendations** (web + Android) — a **For you** chip, first on Discover,

@@ -30,11 +30,37 @@ jobs:
           sed -i "s/versionName = \".*\"/versionName = \"${VERSION}\"/" android/app/build.gradle.kts
           sed -i "s/versionCode = .*/versionCode = ${{ github.run_number }}/" android/app/build.gradle.kts
 
+      - name: Decode release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          # A release must never ship with a throwaway key: every APK has to be
+          # signed by the same key or it can't be installed over the last one.
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing — refusing to publish a differently-signed APK."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lidseeker-release.jks"
+          echo "LIDSEEKER_KEYSTORE=$RUNNER_TEMP/lidseeker-release.jks" >> "$GITHUB_ENV"
+
       - name: Build release APK
         working-directory: android
+        env:
+          LIDSEEKER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LIDSEEKER_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LIDSEEKER_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew assembleRelease --no-daemon
+
+      - name: Check the APK carries the release key
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk \
+            | tee /dev/stderr | grep -qi "SHA-256 digest: ${RELEASE_CERT_SHA256}"
+        env:
+          # Fingerprint of the project's release certificate (public, not a secret).
+          RELEASE_CERT_SHA256: 2da5c25ac223c0cfa06529978940f06c40e4326a9d5194101213b6fa36dff716
 
       - name: Stage APK and generate checksum
         run: |
