@@ -313,7 +313,7 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
-### Unreleased
+### v0.6.0-beta
 - **Retry clears Lidarr's blocklist** — a download Lidarr rejected now shows as failed (native mode) and Retry removes the album's blocklist entries before searching again, in both modes.
 - **"Because you have X" recommendations** (web + Android) — a **For you** chip, first on Discover,
   lists artists similar to the ones in your library ("Because you have A, B"); the artist page gets a
@@ -343,7 +343,7 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
 - **"Clear fulfilled" now hides instead of deleting**, so history and stats survive. Removing a single
   request still deletes it.
 - **Grouped requests** — requests made together (a whole artist, a playlist) show under one collapsible
-  "Artist: X — 3/12 ready" header. Groundwork for upcoming bulk requests.
+  "Artist: X — 3/12 ready" header.
 - Existing databases migrate automatically; requests made before the upgrade get one history entry and
   are left out of the timing stats.
 - **Metadata-profile self-heal** — requesting a single / EP / live / soundtrack release for an artist whose
@@ -355,6 +355,8 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   MusicBrainz recording / ISRC, rate-limited to 1 req/s), shown as a checklist, and requested as one
   playlist group. Up to 500 tracks per import. New `GET /api/import/sources`, `POST /api/import/preview`,
   `GET /api/import/{jobId}`, `POST /api/import/confirm`.
+- **Full discography for library artists** — artists on an Albums-only metadata profile now show their EPs, singles and other releases (artist page + Request all).
+- **Better song matching in playlist import** — pasted songs resolve to the studio album they're on, not their single or a live bootleg; Songs search also prefers the studio recording.
 
 ### v0.5.1-beta
 Two community fixes — thank you!
