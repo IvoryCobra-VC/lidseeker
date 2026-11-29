@@ -22,6 +22,13 @@ ROOT_FOLDER_PATH = os.environ.get("ROOT_FOLDER_PATH", "/music")
 QUALITY_PROFILE_ID = int(os.environ.get("QUALITY_PROFILE_ID", "1"))      # 1 = Any
 METADATA_PROFILE_ID = int(os.environ.get("METADATA_PROFILE_ID", "1"))    # 1 = Standard
 
+# When a requested album's type (single, EP, live, soundtrack...) isn't allowed
+# by the artist's metadata profile, Lidarr never lists it, so it can't be
+# monitored. With this on, lidseeker moves that artist onto a profile that allows
+# every album type (creating "Lidseeker (all types)" if none exists), without
+# monitoring any of the extra albums that appear. Off = leave profiles alone.
+AUTO_FIX_METADATA_PROFILE = _bool("AUTO_FIX_METADATA_PROFILE", True)
+
 # Belt-and-braces: also fire Lidarr's own AlbumSearch command on request.
 # Soularr picks up monitored+missing albums on its own cycle regardless.
 TRIGGER_ALBUM_SEARCH = _bool("TRIGGER_ALBUM_SEARCH", True)

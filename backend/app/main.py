@@ -394,7 +394,8 @@ async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
             # than sitting "pending" forever.
             if not res.get("lidarr_album_id"):
                 raise RuntimeError(
-                    "Couldn't find this album in Lidarr to download — it may be a "
+                    res.get("missing_reason")
+                    or "Couldn't find this album in Lidarr to download — it may be a "
                     "compilation or have no matching release."
                 )
         else:

@@ -89,7 +89,7 @@ All except login require `Authorization: Bearer <token>`.
 ## Config (`.env`)
 
 **Required:** `LIDARR_URL`, `LIDARR_API_KEY`, `ROOT_FOLDER_PATH` (`/music`),
-`QUALITY_PROFILE_ID` (1=Any), `METADATA_PROFILE_ID` (1=Standard), `TRIGGER_ALBUM_SEARCH`,
+`QUALITY_PROFILE_ID` (1=Any), `METADATA_PROFILE_ID` (1=Standard), `AUTO_FIX_METADATA_PROFILE` (true), `TRIGGER_ALBUM_SEARCH`,
 `APP_USER`, `APP_PASS_HASH`, `JWT_SECRET`, `JWT_TTL_HOURS`, `PORT`, `DB_PATH`.
 
 **Optional — Soularr/slskd adapter:** `SOULARR_ENABLED` (auto), `SLSKD_URL`, `SLSKD_API_KEY`,
