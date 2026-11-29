@@ -64,6 +64,14 @@ CREATE INDEX IF NOT EXISTS idx_request_events_request ON request_events(request_
 
 -- Similar-artist lookups (ListenBrainz / Last.fm) per seed artist MBID, kept a
 -- week so recommendation rebuilds don't re-ask the upstream service.
+-- Artist photo URL per MusicBrainz artist id ('' = none found), from the
+-- Lidarr metadata server, so lists of non-library artists can show a picture.
+CREATE TABLE IF NOT EXISTS artist_image_cache (
+    mbid       TEXT PRIMARY KEY,
+    url        TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS similar_cache (
     mbid         TEXT PRIMARY KEY,
     payload_json TEXT NOT NULL,
@@ -751,4 +759,22 @@ def bump_token_version(user_id: int) -> None:
     with _conn() as c:
         c.execute(
             "UPDATE users SET token_version = token_version + 1 WHERE id=?", (user_id,)
+        )
+
+
+def get_artist_image(mbid: str) -> tuple[str, str] | None:
+    """(url or '', fetched_at ISO) for a cached artist-photo lookup, or None."""
+    with _conn() as c:
+        row = c.execute(
+            "SELECT url, fetched_at FROM artist_image_cache WHERE mbid=?", (mbid,)
+        ).fetchone()
+    return (row["url"], row["fetched_at"]) if row else None
+
+
+def put_artist_image(mbid: str, url: str | None) -> None:
+    with _conn() as c:
+        c.execute(
+            "INSERT INTO artist_image_cache (mbid, url, fetched_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(mbid) DO UPDATE SET url=excluded.url, fetched_at=excluded.fetched_at",
+            (mbid, url or "", _now()),
         )

@@ -273,6 +273,8 @@ All settings are environment variables on the backend container.
 | `SERVICE_LINKS` | – | `Name\|url` chips shown under a request, comma-separated |
 | `TRUST_PROXY` | `false` | Set `true` when behind a reverse proxy so rate-limiting uses `X-Forwarded-For` |
 | `RECOMMENDATIONS_ENABLED` | `true` | "For you" + Similar artists. Set `false` to make no calls to ListenBrainz / Last.fm |
+| `IMAGE_PROXY` | `true` | Serve album/artist art as small cached thumbnails from `/api/img` (fetched once, shrunk to WebP). `false` = clients load the originals |
+| `IMAGE_CACHE_MB` | `500` | Disk cap for the thumbnail cache (in the data dir, `imgcache/`); least-recently-used images are dropped first |
 | `LISTENBRAINZ_SIMILAR_ALGORITHM` | `session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30` | ListenBrainz labs similar-artists dataset to query |
 | `LASTFM_API_KEY` | – | Optional Last.fm fallback when ListenBrainz errors or knows nothing about an artist |
 | `SPOTIFY_CLIENT_ID` | – | Spotify developer app client ID — enables Spotify links in **Import** (client-credentials, no user login) |
@@ -312,6 +314,17 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 ## Changelog
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
+
+### v0.6.2-beta
+- **Faster album art.** The server now fetches each cover once, shrinks it to a ~20 KB WebP thumbnail,
+  caches it on disk and serves it with a one-year cache header, so phones download about 15× less and
+  never ask for the same cover twice. Cover Art Archive's slow archive.org redirects happen once on the
+  server, not on every device. The default Discover page, the For you list and an opened artist's covers
+  are pre-fetched in the background. Signed URLs and an image-host allowlist (re-checked on every
+  redirect) keep `/api/img` from being an open proxy. New `IMAGE_PROXY` / `IMAGE_CACHE_MB` settings.
+- **Artist photos** on For you and Similar artists (fanart.tv images via Lidarr's metadata server,
+  cached for 30 days) and in artist search results.
+- Works with existing app versions; no app update needed.
 
 ### v0.6.1-beta
 - **Android APKs now share one signing key.** Earlier releases were each signed with a throwaway

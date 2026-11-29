@@ -56,13 +56,12 @@ async def aclose() -> None:
 # Image normalization
 # --------------------------------------------------------------------------
 def _best_image(images: list, kind: str) -> Optional[str]:
-    """Return an absolute image URL the app can load directly.
+    """Return the absolute source URL for an album/artist image.
 
-    Lidarr serves album art via absolute images.lidarr.audio URLs (usable).
-    Artist art only comes back as local /config or Forms-auth'd /MediaCover
-    paths that the API key can't fetch, so artists fall back to None and the
-    app shows a placeholder.
-    """
+    Lidarr gives each image a `remoteUrl` on images.lidarr.audio (album covers
+    and fanart.tv artist photos); its local /MediaCover paths need a UI session,
+    so they're never used. API responses then rewrite this to a cached
+    thumbnail (app/images.py)."""
     if not images:
         return None
     by_type = {img.get("coverType"): img for img in images}
@@ -459,10 +458,87 @@ _BROWSE_ALBUM_TYPES = {"Album", "EP"}
 _ARTIST_BROWSE_TYPES = {"Album", "EP", "Single"}
 
 
+# Artist photos for artists NOT in the library (recommendations, similar
+# artists) come from the metadata server's artist payload. Cached in SQLite:
+# a found photo for 30 days, "none found" for 3 days.
+_ARTIST_IMAGE_TTL = 30 * 86400
+_ARTIST_IMAGE_MISS_TTL = 3 * 86400
+_ARTIST_IMAGE_PREF = ("Poster", "Fanart", "Cover", "Banner")
+
+
+def _safe_mbid(value: Optional[str]) -> Optional[str]:
+    """A well-formed MBID rebuilt from the parsed UUID (safe to put in a URL)."""
+    try:
+        return str(uuid.UUID(value)) if value else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _metadata_artist_image(data: dict) -> Optional[str]:
+    imgs = data.get("images") or data.get("Images") or []
+    by_type = {}
+    for i in imgs:
+        t = i.get("CoverType") or i.get("coverType")
+        u = i.get("Url") or i.get("url") or i.get("remoteUrl")
+        if t and u and str(u).startswith("http"):
+            by_type.setdefault(str(t).capitalize(), u)
+    for pref in _ARTIST_IMAGE_PREF:
+        if pref in by_type:
+            return by_type[pref]
+    return None
+
+
+def _cache_fresh(fetched_at: str, ttl: int) -> bool:
+    from datetime import datetime, timezone
+    try:
+        t = datetime.fromisoformat(fetched_at)
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - t).total_seconds() < ttl
+    except ValueError:
+        return False
+
+
+async def artist_image(foreign_artist_id: Optional[str]) -> Optional[str]:
+    """A photo URL for any artist by MBID (cached), or None."""
+    mbid = _safe_mbid(foreign_artist_id)
+    if not mbid:
+        return None
+    hit = db.get_artist_image(mbid)
+    if hit is not None:
+        url, fetched_at = hit
+        if _cache_fresh(fetched_at, _ARTIST_IMAGE_TTL if url else _ARTIST_IMAGE_MISS_TTL):
+            return url or None
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as c:
+            r = await c.get(f"{_METADATA_URL}/artist/{mbid}")
+            if r.status_code == 404:
+                db.put_artist_image(mbid, None)
+                return None
+            r.raise_for_status()
+            url = _metadata_artist_image(r.json())
+    except (httpx.HTTPError, ValueError):
+        return hit[0] or None if hit else None   # stale beats nothing; don't cache errors
+    db.put_artist_image(mbid, url)
+    return url
+
+
+async def artist_images(mbids: list[str], concurrency: int = 3) -> dict[str, Optional[str]]:
+    """Photos for many artists at once, politely (bounded concurrency)."""
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(m: str) -> tuple[str, Optional[str]]:
+        async with sem:
+            return m, await artist_image(m)
+
+    return dict(await asyncio.gather(*(one(m) for m in dict.fromkeys(mbids))))
+
+
 def _coverart_url(release_group_mbid: Optional[str]) -> Optional[str]:
     if not release_group_mbid:
         return None
-    return f"https://coverartarchive.org/release-group/{release_group_mbid}/front-500"
+    # 250 px is plenty for list thumbnails and noticeably quicker from CAA.
+    return f"https://coverartarchive.org/release-group/{release_group_mbid}/front-250"
 
 
 async def _metadata_artist_albums(foreign_artist_id: str) -> list[dict]:
@@ -479,6 +555,8 @@ async def _metadata_artist_albums(foreign_artist_id: str) -> list[dict]:
             data = r.json()
     except (httpx.HTTPError, ValueError):
         return []
+    # Same payload carries the artist's photos — remember one for artist lists.
+    db.put_artist_image(mbid, _metadata_artist_image(data))
 
     name = data.get("artistname") or data.get("artistName")
     out: list[dict] = []
@@ -557,9 +635,12 @@ async def _discover_pool() -> list[tuple[str, list[str], dict]]:
 
 
 async def warm_discover() -> None:
-    """Prime the Discover pool at startup so the first app open is instant."""
+    """Prime the Discover pool at startup so the first app open is instant —
+    including the cover thumbnails of the default (New) page."""
     try:
         await _build_pool()
+        from . import images  # local import: images is only needed here
+        await images.warm(a.get("imageUrl") for a in await discover())
     except httpx.HTTPError:
         pass
 
