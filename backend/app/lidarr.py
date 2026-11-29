@@ -961,6 +961,82 @@ async def queue_index() -> dict[int, str]:
         return {}
 
 
+# Lidarr's own blocklist: releases it rejected (failed download/import). In
+# native mode a blocklisted album with nothing in the queue is stuck until the
+# entry is cleared. Fetched once per /api/requests pass and cached briefly.
+_BLOCKLIST_PAGE_SIZE = 200
+_BLOCKLIST_MAX_PAGES = 50  # hard stop: 10k entries
+_BLOCKLIST_TTL = 30.0
+_blocklist_cache: Optional[tuple[float, dict[int, list[int]]]] = None
+_blocklist_inflight: Optional[asyncio.Task] = None
+
+
+async def _fetch_blocklist() -> dict[int, list[int]]:
+    """Page through GET /blocklist → {albumId: [blocklist entry ids]}.
+    Raises httpx.HTTPError on upstream failure."""
+    idx: dict[int, list[int]] = {}
+    async with _client() as c:
+        page = 1
+        while page <= _BLOCKLIST_MAX_PAGES:
+            r = await c.get("/blocklist", params={
+                "page": page, "pageSize": _BLOCKLIST_PAGE_SIZE,
+                "sortKey": "date", "sortDirection": "descending",
+            })
+            r.raise_for_status()
+            body = r.json() or {}
+            records = body.get("records") or []
+            for rec in records:
+                bid = rec.get("id")
+                if bid is None:
+                    continue
+                for aid in rec.get("albumIds") or []:
+                    idx.setdefault(aid, []).append(bid)
+            total = body.get("totalRecords") or 0
+            if not records or page * _BLOCKLIST_PAGE_SIZE >= total:
+                break
+            page += 1
+    return idx
+
+
+async def blocklist_index() -> dict[int, list[int]]:
+    """Map albumId -> Lidarr blocklist entry ids, cached for _BLOCKLIST_TTL and
+    shared by concurrent callers (one upstream fetch per /api/requests pass).
+    Returns {} on any upstream error."""
+    global _blocklist_cache, _blocklist_inflight
+    now = time.monotonic()
+    if _blocklist_cache and now - _blocklist_cache[0] < _BLOCKLIST_TTL:
+        return _blocklist_cache[1]
+    task = _blocklist_inflight
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        task = _blocklist_inflight = asyncio.ensure_future(_fetch_blocklist())
+    try:
+        idx = await asyncio.shield(task)
+    except httpx.HTTPError:
+        return {}
+    _blocklist_cache = (time.monotonic(), idx)
+    return idx
+
+
+def invalidate_blocklist_cache() -> None:
+    global _blocklist_cache
+    _blocklist_cache = None
+
+
+async def clear_blocklist_for_album(album_id: Optional[int]) -> int:
+    """Delete every Lidarr blocklist entry for this album so it can be grabbed
+    again. Returns how many were cleared (0 = nothing to clear, no DELETE sent).
+    Raises httpx.HTTPError if Lidarr can't be reached."""
+    if not album_id:
+        return 0
+    ids = (await _fetch_blocklist()).get(album_id, [])
+    if ids:
+        async with _client() as c:
+            r = await c.request("DELETE", "/blocklist/bulk", json={"ids": ids})
+            r.raise_for_status()
+    invalidate_blocklist_cache()
+    return len(ids)
+
+
 async def _queue_state_for_album(album_id: int) -> Optional[str]:
     """Single-album fallback used when no pre-fetched queue index is supplied."""
     return (await queue_index()).get(album_id)
@@ -1072,6 +1148,12 @@ async def request_pipeline(lidarr_album_id: Optional[int],
     if soularr_cfg.is_denylisted(lidarr_album_id):
         return _build_pipeline("searching", pct, files, total,
                                "A download failed to import — tap Retry.", failed=True)
+
+    # Native mode: Lidarr itself rejected the release (blocklisted it) and has
+    # nothing else in flight → stuck until a retry clears the entry.
+    if not config.SOULARR_ENABLED and (await blocklist_index()).get(lidarr_album_id):
+        return _build_pipeline("searching", pct, files, total,
+                               "A download was rejected — tap Retry.", failed=True)
 
     # Monitored + missing, nothing in flight: Soularr is/Will be searching slskd.
     if _is_stuck(created_at):
