@@ -316,7 +316,7 @@ Full history and downloads on the [releases page](https://github.com/IvoryCobra-
   "14 tracks · CD, Vinyl · 1965 · Recommended"; albums with one edition request straight away. The chosen
   release is pinned in Lidarr (only that release monitored, no auto-switching) and re-asserted if a
   Lidarr refresh reverts it. Bulk requests (artist multi-select, older clients) get the recommended
-  edition automatically. Request rows show the edition, and unfinished ones get **Change edition**.
+  edition monitored automatically, but Lidarr may still match another release of it. Request rows show the edition, and unfinished ones get **Change edition**.
   New `GET /api/album/{id}/editions`, `POST /api/requests/{id}/edition`; `POST /api/request` accepts
   `releaseForeignId`; requests return `editionLabel`.
 - **Request history + stats** (web + Android) — each request records a status timeline, shown in the

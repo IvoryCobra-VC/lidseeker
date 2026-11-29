@@ -9,7 +9,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 
 from app import config, db, lidarr, main
-from app.schemas import EditionIn
+from app.schemas import EditionIn, RequestIn
 
 
 def _rel(rid, tracks, fmt="CD", date="1965-12-03T00:00:00Z", country=("United Kingdom",),
@@ -58,11 +58,28 @@ def test_groups_by_track_and_disc_count_official_only():
     std = editions[0]
     assert std["recommended"] and sum(e["recommended"] for e in editions) == 1
     assert std["releaseCount"] == 4
-    assert std["representativeReleaseId"] == "uk-lp"   # earliest official
+    assert std["representativeReleaseId"] == "dig"   # Digital beats the earlier vinyl/CDs
     assert std["year"] == 1965
     assert std["formats"][0] == "CD" and set(std["formats"]) == {"CD", "Vinyl", "Digital"}
     assert std["countries"] == ["United Kingdom"]
     assert index["cd-09"] == "14x1" and index["mono-box"] == "28x2"
+
+
+def test_representative_prefers_digital_then_cd_then_earliest():
+    vinyl, cd_late, cd_early = (
+        _rel("v", 10, fmt='12" Vinyl', date="1971-01-01T00:00:00Z"),
+        _rel("cd2", 10, fmt="CD", date="1999-01-01T00:00:00Z"),
+        _rel("cd1", 10, fmt="CD", date="1987-01-01T00:00:00Z"),
+    )
+    (e,), _ = lidarr.group_editions([vinyl, cd_late, cd_early])
+    assert e["representativeReleaseId"] == "cd1"   # CD over vinyl, earliest CD
+    assert e["year"] == 1971                         # year stays the group's earliest
+    (e,), _ = lidarr.group_editions(
+        [vinyl, cd_early, _rel("d", 10, fmt="Digital Media", date="2010-01-01T00:00:00Z")])
+    assert e["representativeReleaseId"] == "d"
+    (e,), _ = lidarr.group_editions([_rel("cass", 10, fmt="Cassette", date="1980-01-01T00:00:00Z"),
+                                     vinyl])
+    assert e["representativeReleaseId"] == "v"    # neither digital nor CD → earliest
 
 
 def test_labels_are_readable():
@@ -163,6 +180,18 @@ def test_set_album_release_puts_one_monitored_release(monkeypatch):
     assert payload["title"] == "Rubber Soul"   # full object, not a partial patch
 
 
+def test_set_album_release_loose_keeps_any_release_ok(monkeypatch):
+    calls = _fake_lidarr(monkeypatch, _library_album())
+    assert asyncio.run(lidarr.set_album_release(7, "uk-lp", strict=False)) is True
+    payload = [c for c in calls if c[0] == "PUT"][0][2]
+    assert payload["anyReleaseOk"] is True
+    assert [r["foreignReleaseId"] for r in payload["releases"] if r["monitored"]] == ["uk-lp"]
+    # An explicit choice later tightens it.
+    calls.clear()
+    asyncio.run(lidarr.set_album_release(7, "uk-lp", strict=True))
+    assert [c for c in calls if c[0] == "PUT"][0][2]["anyReleaseOk"] is False
+
+
 def test_set_album_release_noop_when_already_applied(monkeypatch):
     calls = _fake_lidarr(monkeypatch, _library_album())
     asyncio.run(lidarr.set_album_release(7, "uk-lp"))
@@ -185,8 +214,8 @@ def test_ensure_album_monitored_reasserts_release(monkeypatch):
     async def _get_album(aid):
         return album
 
-    async def _set_release(aid, rel):
-        applied.append((aid, rel))
+    async def _set_release(aid, rel, strict=True):
+        applied.append((aid, rel, strict))
         return True
 
     class _A:
@@ -201,7 +230,12 @@ def test_ensure_album_monitored_reasserts_release(monkeypatch):
     monkeypatch.setattr(lidarr, "set_album_release", _set_release)
     monkeypatch.setattr(lidarr, "_client", _client)
     assert asyncio.run(lidarr.ensure_album_monitored(5, 7, release_foreign_id="uk-lp"))
-    assert applied == [(7, "uk-lp")]
+    assert applied == [(7, "uk-lp", True)]
+    # An auto-applied (not explicit) edition is re-pinned loosely.
+    applied.clear()
+    asyncio.run(lidarr.ensure_album_monitored(5, 7, release_foreign_id="uk-lp",
+                                              release_explicit=False))
+    assert applied == [(7, "uk-lp", False)]
     # Without a chosen edition the release is left alone.
     applied.clear()
     asyncio.run(lidarr.ensure_album_monitored(5, 7))
@@ -230,8 +264,8 @@ def _stub_request_album(monkeypatch, releases):
     async def _monitor(artist_id, album_id):
         return True
 
-    async def _set_release(album_id, rel):
-        applied.append((album_id, rel))
+    async def _set_release(album_id, rel, strict=True):
+        applied.append((album_id, rel, strict))
         return True
 
     monkeypatch.setattr(lidarr, "lookup_album_by_id", _lookup)
@@ -248,7 +282,7 @@ def _stub_request_album(monkeypatch, releases):
 def test_request_album_applies_chosen_edition(monkeypatch):
     applied = _stub_request_album(monkeypatch, RELEASES)
     res = asyncio.run(lidarr.request_album("rg", release_foreign_id="mono-box"))
-    assert applied == [(7, "mono-box")]
+    assert applied == [(7, "mono-box", True)]   # explicit → strict
     assert res["release_foreign_id"] == "mono-box"
     assert res["release_label"] == "28-track edition (Mono)"
 
@@ -256,7 +290,7 @@ def test_request_album_applies_chosen_edition(monkeypatch):
 def test_request_album_without_choice_applies_recommended(monkeypatch):
     applied = _stub_request_album(monkeypatch, RELEASES)
     res = asyncio.run(lidarr.request_album("rg"))
-    assert applied == [(7, "uk-lp")]
+    assert applied == [(7, "dig", False)]   # auto-recommended → anyReleaseOk stays true
     assert res["release_label"].startswith("14-track edition")
 
 
@@ -282,13 +316,16 @@ def test_bulk_rows_get_recommended_edition_stored(tmp_path, monkeypatch):
                             status="pending", user_id=1)
     asyncio.run(main._process_request(row["id"], "album", "rg"))
     stored = db.get_request(row["id"])
-    assert applied == [(7, "uk-lp")]
-    assert stored["release_foreign_id"] == "uk-lp"
+    assert applied == [(7, "dig", False)]
+    assert stored["release_foreign_id"] == "dig"
+    assert stored["release_explicit"] == 0
     assert stored["release_label"].startswith("14-track edition")
     assert main._to_out(stored)["editionLabel"] == stored["release_label"]
 
 
-def test_process_request_passes_the_rows_chosen_edition(tmp_path, monkeypatch):
+def test_process_request_non_explicit_row_edition_is_loose(tmp_path, monkeypatch):
+    """A release on the row that the user didn't pick (a bulk release_ids map,
+    or a retried auto-applied row) is monitored but pinned loosely."""
     _setup(tmp_path, monkeypatch)
     applied = _stub_request_album(monkeypatch, RELEASES)
 
@@ -300,8 +337,27 @@ def test_process_request_passes_the_rows_chosen_edition(tmp_path, monkeypatch):
                             image_url=None, lidarr_artist_id=None, lidarr_album_id=None,
                             status="pending", user_id=1, release_foreign_id="us-lp")
     asyncio.run(main._process_request(row["id"], "album", "rg"))
-    assert applied == [(7, "us-lp")]
-    assert db.get_request(row["id"])["release_label"] == "12-track edition"
+    assert applied == [(7, "us-lp", False)]
+    stored = db.get_request(row["id"])
+    assert stored["release_label"] == "12-track edition" and stored["release_explicit"] == 0
+
+
+def test_create_request_with_chosen_edition_is_strict(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    applied = _stub_request_album(monkeypatch, RELEASES)
+
+    async def _status(album_id, artist_id):
+        return "pending"
+
+    monkeypatch.setattr(lidarr, "request_status", _status)
+    bg = BackgroundTasks()
+    out = asyncio.run(main.create_request(
+        RequestIn(type="album", foreignId="rg", releaseForeignId="mono-box"), bg, _User(1)))
+    assert db.get_request(out["id"])["release_explicit"] == 1
+    asyncio.run(main._process_request(out["id"], "album", "rg"))   # what the bg task runs
+    assert applied == [(7, "mono-box", True)]
+    stored = db.get_request(out["id"])
+    assert stored["release_explicit"] == 1 and stored["release_foreign_id"] == "mono-box"
 
 
 # --- POST /api/requests/{id}/edition ----------------------------------------
@@ -313,8 +369,8 @@ def _edition_env(tmp_path, monkeypatch, *, status="failed", album_id=7):
     async def _lookup(fid):
         return {"releases": RELEASES}
 
-    async def _set_release(aid, rel):
-        calls.append(("release", aid, rel))
+    async def _set_release(aid, rel, strict=True):
+        calls.append(("release", aid, rel, strict))
         return True
 
     async def _monitor(ids, monitored=True):
@@ -347,10 +403,10 @@ def test_change_edition_switches_and_searches(tmp_path, monkeypatch):
     db.bump_search_attempt(row["id"], 3)
     res = _change(row["id"], "cd-87", _User(1))
     assert res["ok"] and "14-track edition" in res["message"]
-    assert calls[0] == ("release", 7, "cd-87")
+    assert calls[0] == ("release", 7, "cd-87", True)   # user choice → strict
     assert ("search", [7]) in calls
     stored = db.get_request(row["id"])
-    assert stored["release_foreign_id"] == "cd-87"
+    assert stored["release_foreign_id"] == "cd-87" and stored["release_explicit"] == 1
     assert stored["status"] == "pending" and stored["search_attempts"] == 0
 
 

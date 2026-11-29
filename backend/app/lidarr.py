@@ -772,13 +772,15 @@ async def _monitor_album(artist_id: int, album_id: int) -> bool:
 
 
 async def ensure_album_monitored(artist_id: int, album_id: int,
-                                 release_foreign_id: Optional[str] = None) -> bool:
+                                 release_foreign_id: Optional[str] = None,
+                                 release_explicit: bool = True) -> bool:
     """Re-assert monitoring for one requested album if Lidarr's scheduled
     'refresh all' has reverted it. Cheap no-op when it's already correctly set
     up (monitored, track list present, artist on) or already downloading — only
     re-runs the full monitor sequence when a revert is detected. Called on a
     loop until the request is satisfied. With `release_foreign_id` (the chosen
-    edition) it also re-pins that release if a refresh switched it back."""
+    edition) it also re-pins that release if a refresh switched it back —
+    strictly (anyReleaseOk=false) only when `release_explicit`."""
     try:
         album = await _get_album(album_id)
     except httpx.HTTPError:
@@ -786,9 +788,10 @@ async def ensure_album_monitored(artist_id: int, album_id: int,
     stats = album.get("statistics") or {}
     tracks = stats.get("trackCount") or 0
     files = stats.get("trackFileCount") or 0
-    if release_foreign_id and not _release_applied(album, release_foreign_id):
+    if release_foreign_id and not _release_applied(album, release_foreign_id,
+                                                   release_explicit):
         try:
-            await set_album_release(album_id, release_foreign_id)
+            await set_album_release(album_id, release_foreign_id, strict=release_explicit)
         except httpx.HTTPError:
             return False
     # Already downloading/done, or correctly wanted with its tracks → leave it.
@@ -808,7 +811,7 @@ async def ensure_album_monitored(artist_id: int, album_id: int,
     await set_artist_monitored(artist_id, True)
     ok = await _monitor_album(artist_id, album_id)
     if release_foreign_id:
-        await set_album_release(album_id, release_foreign_id)
+        await set_album_release(album_id, release_foreign_id, strict=release_explicit)
     return ok
 
 
@@ -1086,6 +1089,17 @@ def _release_date_key(rel: dict) -> str:
     return d[:10] if _year(d) else "9999"
 
 
+def _format_rank(rel: dict) -> int:
+    """Representative-release preference: Digital, then CD, then vinyl/cassette/
+    anything else — the formats Soulseek/indexer rips are usually of."""
+    fmts = _norm_format(rel.get("format"))
+    if "Digital" in fmts:
+        return 0
+    if "CD" in fmts:
+        return 1
+    return 2
+
+
 def _edition_hint(rels: list[dict]) -> Optional[str]:
     text = " ".join(
         f"{r.get('title') or ''} {r.get('disambiguation') or ''}" for r in rels
@@ -1165,7 +1179,8 @@ def group_editions(releases: list[dict]) -> tuple[list[dict], dict[str, str]]:
             index[r["foreignReleaseId"]] = key
             fmt_counts.update(_norm_format(r.get("format")))
             country_counts.update(c for c in (r.get("country") or []) if c)
-        rep = members[0]   # members are date-sorted → earliest release
+        # Digital > CD > other, then the earliest (members are date-sorted).
+        rep = min(members, key=_format_rank)
         years = [y for y in (_year(r.get("releaseDate")) for r in members) if y]
         e = {
             "key": key,
@@ -1218,16 +1233,20 @@ async def edition_for_release(foreign_album_id: str, release_foreign_id: str,
     return next((e for e in editions if e["key"] == key), None) if key else None
 
 
-def _release_applied(album: dict, release_foreign_id: str) -> bool:
-    """True when exactly the chosen release is monitored and Lidarr won't switch."""
+def _release_applied(album: dict, release_foreign_id: str, strict: bool = True) -> bool:
+    """True when exactly the chosen release is monitored and anyReleaseOk matches
+    (false for an explicit choice, true for an auto-applied recommendation)."""
     monitored = [r.get("foreignReleaseId") for r in album.get("releases") or []
                  if r.get("monitored")]
-    return monitored == [release_foreign_id] and album.get("anyReleaseOk") is False
+    return monitored == [release_foreign_id] and album.get("anyReleaseOk") is (not strict)
 
 
-async def set_album_release(album_id: int, release_foreign_id: str) -> bool:
-    """Make `release_foreign_id` the album's one monitored release and stop
-    Lidarr auto-switching (anyReleaseOk=false). Full-object PUT /album/{id}.
+async def set_album_release(album_id: int, release_foreign_id: str,
+                            strict: bool = True) -> bool:
+    """Make `release_foreign_id` the album's one monitored release. Full-object
+    PUT /album/{id}. `strict` (the user explicitly chose this edition) also sets
+    anyReleaseOk=false so Lidarr won't switch; an auto-applied recommendation
+    keeps anyReleaseOk=true so Lidarr can still match whatever files arrive.
     Returns False when the release isn't on the library album."""
     async with _client() as c:
         r = await c.get(f"/album/{album_id}")   # fresh, not the 3s cache
@@ -1236,11 +1255,11 @@ async def set_album_release(album_id: int, release_foreign_id: str) -> bool:
         releases = album.get("releases") or []
         if not any(x.get("foreignReleaseId") == release_foreign_id for x in releases):
             return False
-        if _release_applied(album, release_foreign_id):
+        if _release_applied(album, release_foreign_id, strict):
             return True
         for x in releases:
             x["monitored"] = x.get("foreignReleaseId") == release_foreign_id
-        album["anyReleaseOk"] = False
+        album["anyReleaseOk"] = not strict
         r = await c.put(f"/album/{album_id}", json=album)
         r.raise_for_status()
     _album_cache.pop(album_id, None)
@@ -1248,10 +1267,12 @@ async def set_album_release(album_id: int, release_foreign_id: str) -> bool:
 
 
 async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
-                         release_foreign_id: Optional[str]) -> tuple[Optional[str], Optional[str]]:
-    """Pin the chosen edition, or the recommended one when none was chosen (bulk
-    requests, old clients). An album with a single edition is left on Lidarr's
-    defaults. Returns (release id applied, short label) or (None, None)."""
+                         release_foreign_id: Optional[str],
+                         strict: bool = True) -> tuple[Optional[str], Optional[str]]:
+    """Pin the chosen edition (strict when the user chose it), or the recommended
+    one — loosely, anyReleaseOk left true — when none was chosen (bulk requests,
+    old clients). An album with a single edition is left on Lidarr's defaults.
+    Returns (release id applied, short label) or (None, None)."""
     editions, _ = await _editions_with_index(foreign_album_id, info)
     if release_foreign_id:
         chosen = await edition_for_release(foreign_album_id, release_foreign_id, info)
@@ -1261,8 +1282,9 @@ async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
             return None, None
         chosen = next((e for e in editions if e["recommended"]), editions[0])
         target = chosen["representativeReleaseId"]
+        strict = False
     try:
-        if not await set_album_release(album_id, target):
+        if not await set_album_release(album_id, target, strict=strict):
             return None, None
     except httpx.HTTPError:
         # Never fail a request over the edition pin; the reconcile loop
@@ -1276,13 +1298,16 @@ async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
 # Request orchestration
 # --------------------------------------------------------------------------
 async def request_album(foreign_album_id: str,
-                        release_foreign_id: Optional[str] = None) -> dict:
+                        release_foreign_id: Optional[str] = None,
+                        explicit: Optional[bool] = None) -> dict:
     """Ensure the album's artist exists, monitor the album, trigger search.
     Returns {lidarr_artist_id, lidarr_album_id, title, artist, imageUrl,
     release_foreign_id, release_label}.
 
-    `release_foreign_id` pins the edition to download; without one the
-    recommended edition is applied (unless the album has only one edition).
+    `release_foreign_id` pins the edition to download — strictly
+    (anyReleaseOk=false) when `explicit` (the default when a release is given).
+    Without one the recommended edition is applied loosely (unless the album
+    has only one edition).
 
     Never touches albums other than the one requested — safe for artists with
     a large or carefully curated discography."""
@@ -1340,7 +1365,8 @@ async def request_album(foreign_album_id: str,
                 )
             # Pin the edition BEFORE searching so the first grab targets it.
             applied_release, release_label = await _apply_edition(
-                foreign_album_id, album_id, info, release_foreign_id
+                foreign_album_id, album_id, info, release_foreign_id,
+                strict=bool(release_foreign_id) if explicit is None else explicit,
             )
             if config.TRIGGER_ALBUM_SEARCH:
                 await album_search([album_id])

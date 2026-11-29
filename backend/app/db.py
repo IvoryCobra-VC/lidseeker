@@ -111,6 +111,10 @@ def init() -> None:
             c.execute("ALTER TABLE requests ADD COLUMN release_foreign_id TEXT")
         if "release_label" not in cols:   # the chosen edition, readable
             c.execute("ALTER TABLE requests ADD COLUMN release_label TEXT")
+        if "release_explicit" not in cols:   # 1 = the user picked the edition
+            c.execute(
+                "ALTER TABLE requests ADD COLUMN release_explicit INTEGER NOT NULL DEFAULT 0"
+            )
         if "hidden" not in cols:
             c.execute("ALTER TABLE requests ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
         if "available_at" not in cols:
@@ -309,12 +313,15 @@ def get_request(request_id: int) -> dict | None:
 
 
 def set_request_release(request_id: int, release_foreign_id: str | None,
-                        release_label: str | None) -> None:
-    """Store the edition (release MBID + readable label) a request targets."""
+                        release_label: str | None, explicit: bool = False) -> None:
+    """Store the edition (release MBID + readable label) a request targets.
+    `explicit` = the user picked it (pinned strictly) vs an auto-applied
+    recommendation (pinned loosely)."""
     with _conn() as c:
         c.execute(
-            "UPDATE requests SET release_foreign_id=?, release_label=? WHERE id=?",
-            (release_foreign_id, release_label, request_id),
+            "UPDATE requests SET release_foreign_id=?, release_label=?, release_explicit=? "
+            "WHERE id=?",
+            (release_foreign_id, release_label, 1 if explicit else 0, request_id),
         )
 
 

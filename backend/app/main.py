@@ -225,6 +225,7 @@ async def _reconcile_loop() -> None:
                 await lidarr.ensure_album_monitored(
                     row["lidarr_artist_id"], row["lidarr_album_id"],
                     release_foreign_id=row.get("release_foreign_id"),
+                    release_explicit=bool(row.get("release_explicit")),
                 )
         except Exception:  # noqa: BLE001 — never let the loop die
             log.exception("reconcile loop error")
@@ -419,9 +420,12 @@ async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
         if type == "album":
             row = db.get_request(req_id) or {}
             chosen = row.get("release_foreign_id")
+            explicit = bool(row.get("release_explicit"))
             # No chosen edition (bulk rows, old clients) → request_album applies
-            # the recommended one itself.
-            res = await (lidarr.request_album(foreign_id, release_foreign_id=chosen)
+            # the recommended one itself (loosely). A stored edition is pinned
+            # strictly only if the user picked it.
+            res = await (lidarr.request_album(foreign_id, release_foreign_id=chosen,
+                                              explicit=explicit)
                          if chosen else lidarr.request_album(foreign_id))
             # If Lidarr never materialised the album under its artist (common for
             # Various Artists / compilation releases), there's nothing to monitor
@@ -445,7 +449,8 @@ async def _process_request(req_id: int, type: str, foreign_id: str) -> None:
             lidarr_album_id=res["lidarr_album_id"], status=status,
         )
         if res.get("release_foreign_id"):
-            db.set_request_release(req_id, res["release_foreign_id"], res.get("release_label"))
+            db.set_request_release(req_id, res["release_foreign_id"], res.get("release_label"),
+                                   explicit=bool(chosen and explicit))
     except Exception as e:  # noqa: BLE001 — surface failure on the request row
         log.exception("request %s failed", req_id)
         # Keep the title/art shown on the row — just flag the error + offer Retry.
@@ -541,6 +546,9 @@ async def create_request(
         user_id=user.id,
         release_foreign_id=body.releaseForeignId if req_type == "album" else None,
     )
+    if req_type == "album" and body.releaseForeignId:
+        # The user picked this edition: pin it strictly (anyReleaseOk=false).
+        db.set_request_release(row["id"], body.releaseForeignId, None, explicit=True)
     background.add_task(_process_request, row["id"], req_type, foreign_id)
     return _to_out(row)
 
@@ -692,7 +700,7 @@ async def change_edition(
     album_id = row["lidarr_album_id"]
     if not album_id:
         # Not in Lidarr yet: the add pipeline picks the edition up from the row.
-        db.set_request_release(rid, body.releaseForeignId, label)
+        db.set_request_release(rid, body.releaseForeignId, label, explicit=True)
         if row["status"] in ("error", "failed"):
             db.reset_search_attempts(rid)
             db.update_status(rid, "pending")
@@ -700,7 +708,7 @@ async def change_edition(
         return {"ok": True, "message": f"Switched to the {label}."}
 
     try:
-        if not await lidarr.set_album_release(album_id, body.releaseForeignId):
+        if not await lidarr.set_album_release(album_id, body.releaseForeignId, strict=True):
             raise HTTPException(409, "Lidarr doesn't list that edition for this album yet.")
         await lidarr.set_album_monitored([album_id], True)
         if row["lidarr_artist_id"]:
@@ -709,7 +717,7 @@ async def change_edition(
     except httpx.HTTPError as e:
         log.warning("change_edition %s: Lidarr update failed: %s", rid, e)
         raise HTTPException(503, "Couldn't reach Lidarr to change the edition.") from e
-    db.set_request_release(rid, body.releaseForeignId, label)
+    db.set_request_release(rid, body.releaseForeignId, label, explicit=True)
     db.reset_search_attempts(rid)
     soularr_cfg.clear_denylist_entry(album_id)
     if row["status"] in ("error", "failed"):
