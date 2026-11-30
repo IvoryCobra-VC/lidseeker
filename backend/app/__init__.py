@@ -3,4 +3,4 @@
 # Single source of truth for the app version. Referenced by the FastAPI app
 # (OpenAPI metadata) and surfaced at /api/health. Keep in step with the Android
 # versionName and the release tag.
-__version__ = "0.6.2-beta"
+__version__ = "0.6.3-beta"

@@ -315,6 +315,12 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
+### v0.6.3-beta
+- Dependency updates: FastAPI 0.165, Uvicorn 0.54, PyJWT 2.15.1, React 19.3, React Router 7.18,
+  Vite 8.4, OkHttp 5.5.1, Navigation Compose 2.10.2, DataStore 1.3, Android Gradle Plugin 9.5.2,
+  Kotlin 2.4.21. The Android app now compiles against SDK 37 (minimum and target SDK unchanged).
+- No feature changes.
+
 ### v0.6.2-beta
 - **Faster album art.** The server now fetches each cover once, shrinks it to a ~20 KB WebP thumbnail,
   caches it on disk and serves it with a one-year cache header, so phones download about 15× less and
