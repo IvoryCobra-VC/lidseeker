@@ -12,8 +12,8 @@ android {
         applicationId = "com.lidseeker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.6.2-beta"
+        versionCode = 15
+        versionName = "0.6.3-beta"
         vectorDrawables { useSupportLibrary = true }
     }
 
