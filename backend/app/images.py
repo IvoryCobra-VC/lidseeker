@@ -41,6 +41,11 @@ _NEGATIVE_TTL = 600.0            # don't re-hammer a broken source for 10 min
 _PRUNE_EVERY = 3600.0
 _KNOWN_MAX = 20000
 _KEY_RE = re.compile(r"^[0-9a-f]{32}$")
+# Cover Art Archive is often slow or unreachable over IPv4 and a lot of Docker
+# networks have no IPv6, so its covers go through Lidarr's image cache first,
+# which serves the same files. Direct is the fallback.
+_CAA_MIRROR = "https://images.lidarr.audio/cache/"
+_MIRROR_TIMEOUT = 8.0
 
 # Hosts we'll fetch from (and follow redirects to). Subdomains match too, e.g.
 # ia800000.us.archive.org behind coverartarchive.org.
@@ -161,8 +166,14 @@ async def aclose() -> None:
         _http = None
 
 
-async def _download(url: str) -> bytes:
+async def _download(url: str, mirror: bool = True) -> bytes:
     """GET with manual redirects so every hop is re-checked against the allowlist."""
+    if mirror and (urlparse(url).hostname or "").lower() == "coverartarchive.org":
+        try:
+            return await asyncio.wait_for(_download(_CAA_MIRROR + url, mirror=False),
+                                          _MIRROR_TIMEOUT)
+        except Exception:  # noqa: BLE001 — the mirror is best effort, try direct
+            pass
     for _ in range(_MAX_REDIRECTS + 1):
         if not host_allowed(url):
             raise ValueError("image host not allowed")
