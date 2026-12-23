@@ -134,6 +134,10 @@ LOGIN_RATE_LIMIT_WINDOW_SECONDS = int(
 # plain-HTTP LANs; turn on only when always served over HTTPS via a proxy.
 SECURITY_HSTS = _bool("SECURITY_HSTS", False)
 
+# Interactive API docs (/docs, /redoc, /openapi.json). They need no login, so turn
+# them off when the server is reachable from the internet.
+API_DOCS = _bool("API_DOCS", True)
+
 # --- Image thumbnails ---------------------------------------------------------
 # Album/artist art is fetched once, shrunk to a small WebP and cached on disk
 # next to the database (served from /api/img). Off = clients load originals.
