@@ -293,6 +293,10 @@ def _stub_request_album(monkeypatch, releases):
         applied.append((album_id, rel, strict))
         return True
 
+    async def _get_album(album_id):
+        return {"id": album_id, "statistics": {"trackCount": 0, "trackFileCount": 0}}
+
+    monkeypatch.setattr(lidarr, "_get_album", _get_album)
     monkeypatch.setattr(lidarr, "lookup_album_by_id", _lookup)
     monkeypatch.setattr(lidarr, "find_library_artist", _find)
     monkeypatch.setattr(lidarr, "set_artist_monitored", _noop)
@@ -482,3 +486,39 @@ def test_editions_endpoint(monkeypatch):
 
     out = asyncio.run(main.album_editions(_Req(), "rg", _User(1)))
     assert out[0]["recommended"] and out[0]["label"].startswith("14 tracks")
+
+
+def test_auto_edition_not_applied_to_an_album_with_files(monkeypatch):
+    # Requesting an album that already has files must not re-pin the
+    # recommended edition over the release those files are linked to.
+    album = _library_album()
+    applied = []
+
+    async def _editions(*_a):
+        return [{"recommended": True, "representativeReleaseId": "uk-lp", "shortLabel": "LP"},
+                {"recommended": False, "representativeReleaseId": "cd-87", "shortLabel": "CD"}], {}
+
+    async def _edition(*_a):
+        return {"shortLabel": "LP"}
+
+    async def _get_album(aid):
+        return album
+
+    async def _set_release(aid, rel, strict=True):
+        applied.append((rel, strict))
+        return True
+
+    monkeypatch.setattr(lidarr, "_editions_with_index", _editions)
+    monkeypatch.setattr(lidarr, "edition_for_release", _edition)
+    monkeypatch.setattr(lidarr, "_get_album", _get_album)
+    monkeypatch.setattr(lidarr, "set_album_release", _set_release)
+
+    album["statistics"] = {"trackCount": 14, "trackFileCount": 14}
+    assert asyncio.run(lidarr._apply_edition("rg", 7, {}, None)) == (None, None)
+    assert asyncio.run(lidarr._apply_edition("rg", 7, {}, "uk-lp", strict=False)) == (None, None)
+    assert applied == []
+    # The user's own pick is still applied, and so is the recommendation on an empty album.
+    assert asyncio.run(lidarr._apply_edition("rg", 7, {}, "uk-lp")) == ("uk-lp", "LP")
+    album["statistics"] = {"trackCount": 14, "trackFileCount": 0}
+    assert asyncio.run(lidarr._apply_edition("rg", 7, {}, None)) == ("uk-lp", "LP")
+    assert applied == [("uk-lp", True), ("uk-lp", False)]

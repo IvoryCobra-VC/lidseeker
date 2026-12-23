@@ -1415,6 +1415,8 @@ async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
     """Pin the chosen edition (strict when the user chose it), or the recommended
     one — loosely, anyReleaseOk left true — when none was chosen (bulk requests,
     old clients). An album with a single edition is left on Lidarr's defaults.
+    An auto-applied edition is skipped once the album has files: Lidarr may have
+    matched them to a sibling release, and re-pinning would unlink them.
     Returns (release id applied, short label) or (None, None)."""
     editions, _ = await _editions_with_index(foreign_album_id, info)
     if release_foreign_id:
@@ -1427,6 +1429,10 @@ async def _apply_edition(foreign_album_id: str, album_id: int, info: dict,
         target = chosen["representativeReleaseId"]
         strict = False
     try:
+        if not strict:
+            stats = (await _get_album(album_id)).get("statistics") or {}
+            if (stats.get("trackFileCount") or 0) > 0:
+                return None, None
         if not await set_album_release(album_id, target, strict=strict):
             return None, None
     except httpx.HTTPError:
