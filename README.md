@@ -272,6 +272,7 @@ All settings are environment variables on the backend container.
 | `NTFY_URL`, `NTFY_TOPIC` | – | Enable ntfy push notifications |
 | `SERVICE_LINKS` | – | `Name\|url` chips shown under a request, comma-separated |
 | `TRUST_PROXY` | `false` | Set `true` when behind a reverse proxy so rate-limiting uses `X-Forwarded-For` |
+| `API_DOCS` | `true` | Serve the interactive API docs at `/docs`, `/redoc` and `/openapi.json` (no login). Set `false` on internet-facing servers |
 | `RECOMMENDATIONS_ENABLED` | `true` | "For you" + Similar artists. Set `false` to make no calls to ListenBrainz / Last.fm |
 | `IMAGE_PROXY` | `true` | Serve album/artist art as small cached thumbnails from `/api/img` (fetched once, shrunk to WebP). `false` = clients load the originals |
 | `IMAGE_CACHE_MB` | `500` | Disk cap for the thumbnail cache (in the data dir, `imgcache/`); least-recently-used images are dropped first |

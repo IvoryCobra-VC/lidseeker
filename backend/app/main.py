@@ -74,7 +74,14 @@ async def lifespan(_app: FastAPI):
         await images.aclose()
 
 
-app = FastAPI(title="lidseeker", version=__version__, lifespan=lifespan)
+app = FastAPI(
+    title="lidseeker",
+    version=__version__,
+    lifespan=lifespan,
+    docs_url="/docs" if config.API_DOCS else None,
+    redoc_url="/redoc" if config.API_DOCS else None,
+    openapi_url="/openapi.json" if config.API_DOCS else None,
+)
 
 
 @app.exception_handler(httpx.HTTPError)
