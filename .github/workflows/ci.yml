@@ -24,7 +24,9 @@ jobs:
       # Hard gate: a critical Python CVE blocks merging. Run after tests so a
       # vuln doesn't hide a build failure.
       - name: Audit Python deps (pip-audit)
-        run: pip-audit -r requirements.txt
+        # CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): a crash in ImageMath
+        # divide/modulo, which this app never uses. Remove once Pillow ships a fix.
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   web:
     runs-on: ubuntu-latest
