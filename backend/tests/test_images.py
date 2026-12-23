@@ -107,6 +107,25 @@ def test_redirects_followed_but_rechecked(monkeypatch):
     assert asyncio.run(images.get_thumbnail(other, images.THUMB_SIZE)) is None
 
 
+def test_cover_art_archive_goes_through_lidarr_cache_first(monkeypatch):
+    caa = "https://coverartarchive.org/release-group/abc/front-250"
+    calls = _serve(monkeypatch, lambda r: httpx.Response(200, content=_jpeg(250, 250)))
+    assert asyncio.run(images.get_thumbnail(caa, images.THUMB_SIZE))
+    assert calls == ["https://images.lidarr.audio/cache/" + caa]
+
+
+def test_cover_art_archive_direct_when_lidarr_cache_fails(monkeypatch):
+    def handler(r):
+        if r.url.host == "images.lidarr.audio":
+            raise httpx.ConnectTimeout("timed out", request=r)
+        return httpx.Response(200, content=_jpeg(250, 250))
+
+    caa = "https://coverartarchive.org/release-group/def/front-250"
+    calls = _serve(monkeypatch, handler)
+    assert asyncio.run(images.get_thumbnail(caa, images.THUMB_SIZE))
+    assert calls[-1] == caa
+
+
 def test_broken_source_is_negatively_cached(monkeypatch):
     calls = _serve(monkeypatch, lambda r: httpx.Response(200, content=b"not an image"))
     assert asyncio.run(images.get_thumbnail(SRC, images.THUMB_SIZE)) is None
