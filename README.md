@@ -316,6 +316,10 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
+### v0.6.5-beta
+- Dependency updates: FastAPI 0.168.1, Vite 8.4.4, Compose BOM 2026.12, Kotlin plugins 2.5.0 and
+  Gradle 9.9.4 (#149). The Android app now compiles against SDK 37.1; supported Android versions are unchanged.
+
 ### v0.6.4-beta
 - **Fixed albums downloading again and again.** When Lidarr imported a request as a different release of an
   automatically chosen edition, Lidseeker switched it back, which unlinked the files. Lidarr's pick now stands
