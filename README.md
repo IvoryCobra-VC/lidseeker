@@ -316,6 +316,15 @@ The Android app builds with `./gradlew assembleDebug` (Android SDK + JDK 17).
 
 Full history and downloads on the [releases page](https://github.com/IvoryCobra-VC/lidseeker/releases).
 
+### v0.6.4-beta
+- **Fixed albums downloading again and again.** When Lidarr imported a request as a different release of an
+  automatically chosen edition, Lidseeker switched it back, which unlinked the files. Lidarr's pick now stands
+  once files are in. Editions you pick yourself are still enforced. Thanks @michadasis (#145).
+- **Faster, more reliable album art.** Cover Art Archive images are fetched through Lidarr's image cache first,
+  then directly if that fails. Thanks @michadasis (#146).
+- New `API_DOCS` setting: `false` turns off the public API docs on internet-facing servers (#147).
+- Dependency updates.
+
 ### v0.6.3-beta
 - Dependency updates: FastAPI 0.165, Uvicorn 0.54, PyJWT 2.15.1, React 19.3, React Router 7.18,
   Vite 8.4, OkHttp 5.5.1, Navigation Compose 2.10.2, DataStore 1.3, Android Gradle Plugin 9.5.2,
