@@ -925,6 +925,12 @@ async def ensure_album_monitored(artist_id: int, album_id: int,
     stats = album.get("statistics") or {}
     tracks = stats.get("trackCount") or 0
     files = stats.get("trackFileCount") or 0
+    # A loosely pinned edition (anyReleaseOk=true) lets Lidarr import the files
+    # as a sibling release. Pinning ours back at that point unlinks them, the
+    # album looks missing again and the download client grabs it again, on
+    # every loop. Once files are linked, Lidarr's pick stands.
+    if not release_explicit and files > 0:
+        return True
     if release_foreign_id and not _release_applied(album, release_foreign_id,
                                                    release_explicit):
         try:

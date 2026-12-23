@@ -242,6 +242,31 @@ def test_ensure_album_monitored_reasserts_release(monkeypatch):
     assert applied == []
 
 
+def test_loose_edition_not_repinned_once_files_are_linked(monkeypatch):
+    # Lidarr imported the files as a sibling release (allowed by
+    # anyReleaseOk=true) and switched the monitored release to it. Pinning
+    # ours back would unlink the files and the album would be grabbed again.
+    album = _library_album()
+    album["statistics"] = {"trackCount": 14, "trackFileCount": 14}
+    applied = []
+
+    async def _get_album(aid):
+        return album
+
+    async def _set_release(aid, rel, strict=True):
+        applied.append((aid, rel, strict))
+        return True
+
+    monkeypatch.setattr(lidarr, "_get_album", _get_album)
+    monkeypatch.setattr(lidarr, "set_album_release", _set_release)
+    assert asyncio.run(lidarr.ensure_album_monitored(5, 7, release_foreign_id="cd-87",
+                                                     release_explicit=False))
+    assert applied == []
+    # A user-picked edition is still enforced.
+    asyncio.run(lidarr.ensure_album_monitored(5, 7, release_foreign_id="cd-87"))
+    assert applied == [(7, "cd-87", True)]
+
+
 # --- request_album applies the edition --------------------------------------
 
 def _stub_request_album(monkeypatch, releases):
